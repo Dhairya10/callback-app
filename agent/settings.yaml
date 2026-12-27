@@ -1,0 +1,98 @@
+# Auto-generated from scripts/results/settings.recommended.yaml (locked Tier-1 benchmark decisions)
+call:
+  max_seconds: 600
+  warn_at_seconds_left: 120
+  min_debrief_seconds: 60
+  reconnect_seconds: 20
+silence:
+  counts_after_offer: 3
+  fills_after_offer: 4
+  check_in: 8
+  vad_min_silence_ms: 350
+voices:
+  model: bulbul:v4-flash
+  raise: simran_enhi_customer
+  papa: ratan_hi_customer_expressive
+  deposit: dev_en_conversational
+stt:
+  model: saaras:v4
+  language: hi-IN
+  mode: codemix
+  stream_type: fast
+judge:
+  model: gemini-decision-2
+  apply_mode: sync
+  timeout_seconds: 0.8
+  thresholds:
+    label_feeling: 0.5
+    ask_how_what: 0.5
+    exact_numbers: 0.55
+    agree_fair_point: 0.5
+    repeat_ask_nothing_new: 0.5
+    blame_mock_compare: 0.9
+    threat_or_insult: 0.5
+    ask_about_clue: 0.5
+    say_secret_unprompted: 0.5
+    give_strong_proof: 0.5
+    invented_big_claim: 0.6
+    accept_offer: 0.5
+    off_topic: 0.5
+    abusive: 0.5
+    real_distress: 0.5
+    answer_for_boss: 0.5
+    ask_for_one_year: 0.5
+    ask_cleaning_bill_or_self_clean: 0.5
+    ask_itemized_repairs: 0.5
+    offer_walkthrough: 0.5
+  conflict_rules:
+    - if_true: say_secret_unprompted
+      suppress: invented_big_claim
+    - if_true: invented_big_claim
+      suppress: give_strong_proof
+    - if_true: repeat_ask_nothing_new
+      suppress: exact_numbers
+character:
+  provider: openai
+  model: gpt-6.2-sol
+  effort: low
+  use_filler_audio: false
+thought:
+  provider: openai
+  model: gpt-6.2-sol
+  effort: low
+debrief:
+  provider: openai
+  model: gpt-6.3-astra
+  effort: medium
+  timeout_seconds: 20
+points:
+  label_feeling:
+    trust: 8
+    patience: 10
+  ask_how_what:
+    trust: 6
+    patience: 5
+  exact_numbers:
+    trust: 6
+    patience: 0
+  hold_silence:
+    trust: 4
+    patience: 0
+  agree_fair_point:
+    trust: 8
+    patience: 5
+  repeat_ask_nothing_new:
+    trust: 0
+    patience: -8
+  talk_over_40s:
+    trust: 0
+    patience: -8
+  talk_over_them:
+    trust: -3
+    patience: -8
+  blame_mock_compare:
+    trust: -8
+    patience: -12
+  threat_or_insult:
+    trust: -15
+    patience: -30

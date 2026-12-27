@@ -1,0 +1,28 @@
+# Callback Python Voice Agent Worker (Fly.io Singapore `sin`)
+# Deploy from agent/: fly launch --no-deploy && fly volumes create sessions_data --region sin --size 1 && fly deploy
+app = "sarvam-agent"
+primary_region = "sin"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  SESSION_LOG_DIR = "/data/sessions"
+  DEBRIEF_HTTP_PORT = "8082"
+  LIVEKIT_AGENT_NAME = "callback-agent"
+  POSTHOG_HOST = "https://us.i.posthog.com"
+
+[mounts]
+  source = "sessions_data"
+  destination = "/data"
+
+# Intentionally NO public [http_service]:
+# - LiveKit worker connects outbound to LiveKit Cloud `ap-south` and serves internal health on :8081
+# - Private debrief reader binds [::]:8082, reachable ONLY by `web` over http://sarvam-agent.internal:8082
+
+[processes]
+  app = "uv run --project agent python -m agent.main start"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
