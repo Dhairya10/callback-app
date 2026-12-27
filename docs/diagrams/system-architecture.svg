@@ -4,7 +4,7 @@
   <rect x="1" y="1" width="1238" height="648" rx="11" fill="none" stroke="#30363D" stroke-width="2"/>
 
   <!-- Header -->
-  <text x="32" y="36" fill="#F0F6FC" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="18" font-weight="bold">System Architecture · Fly.io (bom) + LiveKit Cloud ($0 Build · ap-south)</text>
+  <text x="32" y="36" fill="#F0F6FC" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="18" font-weight="bold">Callback System Architecture · Fly.io (sin) + LiveKit Cloud ($0 Build · ap-south)</text>
   <text x="1208" y="36" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12" text-anchor="end">Solid = Primary Path   ·   Dashed = Async / Fallback</text>
   <line x1="24" y1="50" x2="1216" y2="50" stroke="#21262D" stroke-width="1.5"/>
 
@@ -26,13 +26,13 @@
   <rect x="44" y="366" width="188" height="138" rx="8" fill="#0D1117" stroke="#30363D" stroke-width="1.5"/>
   <text x="138" y="392" fill="#F0F6FC" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="bold" text-anchor="middle">End-of-Call Behavior</text>
   <text x="138" y="416" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">1. Stop mic + Result CTA</text>
-  <text x="138" y="436" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">2. Tap -&gt; WaitReact (6 faces)</text>
+  <text x="138" y="436" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">2. Tap -&gt; WaitReact (3 faces)</text>
   <text x="138" y="456" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">3. Morph to Thoughts ready</text>
-  <text x="138" y="476" fill="#D29922" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">4. HTTP poll if WS drops</text>
+  <text x="138" y="476" fill="#D29922" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">4. HTTP poll if WS drops/&gt;8s</text>
 
   <!-- COLUMN 2 TOP: Next.js Server on Fly.io -->
   <rect x="316" y="84" width="244" height="256" rx="10" fill="#161B22" stroke="#30363D" stroke-width="1.5"/>
-  <text x="332" y="110" fill="#58A6FF" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="bold">NEXT.JS SERVER (Fly.io bom)</text>
+  <text x="332" y="110" fill="#58A6FF" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="bold">NEXT.JS SERVER (Fly.io sin)</text>
 
   <rect x="332" y="126" width="212" height="58" rx="7" fill="#0D1117" stroke="#30363D" stroke-width="1.5"/>
   <text x="438" y="150" fill="#F0F6FC" font-family="Menlo, Monaco, monospace" font-size="11.5" font-weight="bold" text-anchor="middle">POST /api/token</text>
@@ -57,19 +57,19 @@
 
   <!-- COLUMN 3: Python Agent Worker -->
   <rect x="628" y="84" width="310" height="532" rx="10" fill="#161B22" stroke="#30363D" stroke-width="1.5"/>
-  <text x="644" y="110" fill="#58A6FF" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="bold">PYTHON AGENT WORKER (Fly.io bom)</text>
+  <text x="644" y="110" fill="#58A6FF" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="bold">PYTHON AGENT WORKER (Fly.io sin)</text>
 
   <!-- Pipeline steps -->
   <rect x="648" y="126" width="270" height="48" rx="7" fill="#0D1117" stroke="#30363D" stroke-width="1.5"/>
   <text x="783" y="148" fill="#F0F6FC" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="bold" text-anchor="middle">1. Saaras v4 Realtime STT</text>
-  <text x="783" y="165" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">codemix (Devanagari + digits) · VAD</text>
+  <text x="783" y="165" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">codemix (Devanagari + digits) · VAD 350ms</text>
 
   <line x1="783" y1="174" x2="783" y2="186" stroke="#58A6FF" stroke-width="1.8"/>
   <polygon points="779,185 787,185 783,192" fill="#58A6FF"/>
 
   <rect x="648" y="193" width="270" height="48" rx="7" fill="#0D1117" stroke="#30363D" stroke-width="1.5"/>
-  <text x="783" y="215" fill="#F0F6FC" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="bold" text-anchor="middle">2. Judge Model (&lt;= 0.8s)</text>
-  <text x="783" y="232" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">Yes/No turn flags + code regex amounts</text>
+  <text x="783" y="215" fill="#F0F6FC" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="bold" text-anchor="middle">2. Gemini Decision 2 (sync &lt;=0.8s)</text>
+  <text x="783" y="232" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">Flags + conflict_rules + regex amounts</text>
 
   <line x1="783" y1="241" x2="783" y2="253" stroke="#58A6FF" stroke-width="1.8"/>
   <polygon points="779,252 787,252 783,259" fill="#58A6FF"/>
@@ -82,7 +82,7 @@
   <polygon points="779,325 787,325 783,332" fill="#58A6FF"/>
 
   <rect x="648" y="333" width="270" height="52" rx="7" fill="#0D1117" stroke="#30363D" stroke-width="1.5"/>
-  <text x="783" y="355" fill="#F0F6FC" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="bold" text-anchor="middle">4. Character LLM + Number Guard</text>
+  <text x="783" y="355" fill="#F0F6FC" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="bold" text-anchor="middle">4. GPT-6.2 Sol (low) + Guard</text>
   <text x="783" y="373" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">Private Note context · Sentence check</text>
 
   <line x1="783" y1="385" x2="783" y2="397" stroke="#58A6FF" stroke-width="1.8"/>
@@ -94,12 +94,12 @@
 
   <!-- Post-turn & Post-call tasks -->
   <rect x="648" y="468" width="270" height="56" rx="7" fill="#0D1117" stroke="#30363D" stroke-dasharray="5,4" stroke-width="1.5"/>
-  <text x="783" y="490" fill="#C9D1D9" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" text-anchor="middle">Async Thought + Romanize (per turn)</text>
-  <text x="783" y="508" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">Caches 3-step thought &amp; user_roman</text>
+  <text x="783" y="490" fill="#C9D1D9" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" text-anchor="middle">Async Thought (Sol low) + Romanize</text>
+  <text x="783" y="508" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">Caches heard/means/decided &amp; user_roman</text>
 
   <rect x="648" y="538" width="270" height="60" rx="7" fill="#0D1117" stroke="#D29922" stroke-width="1.5"/>
-  <text x="783" y="561" fill="#F0F6FC" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" text-anchor="middle">End-of-Call Debrief (Opus 5.6)</text>
-  <text x="783" y="581" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">Picks &lt;=3 moments + Sarvam Romanize</text>
+  <text x="783" y="561" fill="#F0F6FC" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" text-anchor="middle">End-of-Call Debrief (GPT-6.3 Astra)</text>
+  <text x="783" y="581" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">effort=medium (~3.5-5s) + Translit gate</text>
 
   <!-- COLUMN 4: Storage & Telemetry -->
   <rect x="996" y="84" width="216" height="532" rx="10" fill="#161B22" stroke="#30363D" stroke-width="1.5"/>
@@ -111,7 +111,7 @@
   <text x="1104" y="206" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">Atomic JSON per call</text>
   <text x="1104" y="226" fill="#7EE787" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">public: result + debrief</text>
   <text x="1104" y="246" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">internal: scores + turns</text>
-  <text x="1104" y="274" fill="#D29922" font-family="Menlo, Monaco, monospace" font-size="10" text-anchor="middle">Private HTTP [::]:8081</text>
+  <text x="1104" y="274" fill="#D29922" font-family="Menlo, Monaco, monospace" font-size="10" text-anchor="middle">Supervisor HTTP [::]:8082</text>
 
   <rect x="1012" y="354" width="184" height="162" rx="8" fill="#0D1117" stroke="#30363D" stroke-width="1.5"/>
   <text x="1104" y="382" fill="#F0F6FC" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" text-anchor="middle">PostHog ($0 Tier)</text>
@@ -150,11 +150,11 @@
   <polygon points="620,457 620,467 628,462" fill="#3FB950"/>
   <text x="594" y="450" fill="#7EE787" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10.5" text-anchor="middle">WS+Audio</text>
 
-  <!-- 6. GET /api/debrief/:id -> Fly Volume via .internal:8081 (routed clear of header text at x=1168) -->
+  <!-- 6. GET /api/debrief/:id -> Fly Volume via .internal:8082 (routed clear of header text at x=1168) -->
   <path d="M 544 225 L 594 225 L 594 66 L 1168 66 L 1168 126" fill="none" stroke="#D29922" stroke-width="1.8" stroke-dasharray="5,4"/>
   <polygon points="1164,126 1172,126 1168,134" fill="#D29922"/>
-  <rect x="740" y="55" width="248" height="20" rx="4" fill="#0D1117"/>
-  <text x="864" y="69" fill="#D29922" font-family="Menlo, Monaco, monospace" font-size="10.5" text-anchor="middle">Fly .internal:8081 (public slice)</text>
+  <rect x="734" y="55" width="260" height="20" rx="4" fill="#0D1117"/>
+  <text x="864" y="69" fill="#D29922" font-family="Menlo, Monaco, monospace" font-size="10.5" text-anchor="middle">Fly .internal:8082 (public slice)</text>
 
   <!-- 7. Python Worker -> Fly Volume -->
   <line x1="938" y1="218" x2="1004" y2="218" stroke="#58A6FF" stroke-width="2"/>

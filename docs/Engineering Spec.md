@@ -1,24 +1,24 @@
-# Engineering Specification
+# Engineering Specification — Callback
 
-Dec 25, 2026 · Reference architecture & build blueprint
+Dec 27, 2026 · Reference architecture & build blueprint
 
-This specification translates [Implementation doc – Overview.md](./Implementation%20doc%20–%20Overview.md), the exploratory [Implementation doc – Build details.md](./Implementation%20doc%20–%20Build%20details.md), and the [live UI wireframes](https://claude.ai/artifact/XaX8URwsLZMRffgozPwGbd#page-dcb81aee8d83) (canonical UI source of truth) into a concrete implementation plan.
+This specification translates our locked Tier-1 benchmark decisions ([settings.recommended.yaml](../scripts/results/settings.recommended.yaml)) and the [live UI wireframes](https://claude.ai/artifact/XaX8URwsLZMRffgozPwGbd#page-dcb81aee8d83) (canonical UI source of truth for **Callback**) into a concrete implementation plan.
 
 ## 1. Core Architectural Decisions
 
 1. **Deterministic state, generative surface:** Python code (`rules.py`) is the single source of truth for `trust`, `patience`, `secret_state`, `limit`, `current_offer`, and call endings. Models only transcribe, classify turn intent, act out dialogue within code-enforced bounds, and select debrief highlights.
 2. **`$0` / free-allowance infrastructure budget:**
    - **WebRTC SFU:** LiveKit Cloud **Build Plan (`$0/mo`)** in `ap-south` (Mumbai) — 1,000 session minutes/month, max 5 concurrent calls.
-   - **App & Worker Hosting:** **Fly.io (`bom` Mumbai)** as the primary choice (runs Next.js `output: "standalone"` + optionally the warm Python LiveKit worker inside Fly's `$5/mo` personal free allowance, eliminating LiveKit Cloud's 10–20s free-tier cold start), with **Cloudflare Workers (OpenNext)** and **Google Cloud Run (`asia-south1`)** as `$0` serverless alternatives (see Section 9).
-   - **Direct Model APIs (Critical):** Do **not** route LLM calls through LiveKit Inference (which caps the `$0` plan at `$2.50` total credits). Use direct provider plugins/SDKs with our own API keys (`SARVAM_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` / Judge key).
+   - **App & Worker Hosting:** **Fly.io (`sin` Singapore)** as the primary choice (Fly.io consolidated new apps to 6 global regions and no longer offers `bom` Mumbai; `sin` is the closest APAC region, adding ~60–100ms RTT while keeping Next.js `output: "standalone"` + the warm Python LiveKit worker inside Fly's `$5/mo` personal free allowance, eliminating LiveKit Cloud's 10–20s free-tier cold start), with **Cloudflare Workers (OpenNext)** and **Google Cloud Run (`asia-south1`)** as `$0` web-only serverless alternatives (see Section 9).
+   - **Direct Model APIs (Critical):** Do **not** route LLM calls through LiveKit Inference (which caps the `$0` plan at `$2.50` total credits). Use direct provider plugins/SDKs with our own API keys (`SARVAM_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`). **`ANTHROPIC_API_KEY` is not required in production** now that Character/Thought (`gpt-6.2-sol`) and Debrief (`gpt-6.3-astra`) are both locked on OpenAI.
    - **Operational Session Store & Rate Limiting (Zero Redis / Zero DB):**
      - **Session storage:** Plain atomic JSON files (`sess_<ULID>.json`) on a **1GB persistent Fly Volume** mounted at `/data/sessions` on `agent` (`./agent/logs/sessions` in local dev) — no SQLite and no Redis needed.
-     - **Debrief HTTP fallback:** `web` reads `http://sarvam-agent.internal:8081/sessions/:id` over Fly's private IPv6 `.internal` network (unexposed to the public internet), returning only `record.public`.
+     - **Debrief HTTP fallback (`:8082`):** `web` reads `http://sarvam-agent.internal:8082/sessions/:id` over Fly's private IPv6 `.internal` network (unexposed to the public internet), returning only `record.public`. Uses port **`8082`** (NOT `8081`, which LiveKit's production worker reserves for its built-in HTTP health server) and starts **once in the main supervisor process** before `cli.run_app(...)` because each call runs in its own child process.
      - **Rate limiting:** In-memory sliding-window IP limiter inside the single persistent `web` Node server (`15` calls/hr/IP).
    - **Analytics & Secondary Event Log:** **PostHog Free Tier (`$0/mo`, 1M events/mo)** capturing both frontend funnel events (via first-party `/ingest` proxy) and server-side turn/call telemetry from Python as an append-only secondary log layer.
 3. **Script boundary (Sarvam constraint + Product UI rule):**
    - **Inside the voice pipeline (Devanagari + Latin — from Sarvam docs):** Hindi words are kept in **Devanagari** and English words in **Latin** because (a) Sarvam's Bulbul docs state Romanized Hindi *"significantly reduces output quality"*, and (b) Saaras `mode="codemix"` preserves spoken amounts as digits (`20%`, `₹47,000`), whereas `mode="translit"` spells numbers out as words.
-   - **On browser screens (Roman/Latin only — from Product Rule #4 & Wireframes):** Per [Implementation doc – Overview.md](./Implementation%20doc%20–%20Overview.md) (*"Everything on screen is in English letters"*), every debrief quote/thought leaving the backend is converted to Roman script via Sarvam's `/transliterate` API and verified against `[\u0900-\u097F]`.
+   - **On browser screens (Roman/Latin only — Product UI rule):** Everything shown on screen is in English letters; every debrief quote or thought leaving the backend is verified against `[\u0900-\u097F]` and converted to Roman script via Sarvam's `/transliterate` API if any Devanagari is present.
 
 ![System Architecture](./diagrams/system-architecture.png)
 
@@ -32,7 +32,7 @@ flowchart LR
     SS["sessionStorage: character\nReact state: result + debrief"]
   end
 
-  subgraph WebHost["Next.js App (Fly.io bom)"]
+  subgraph WebHost["Next.js App (Fly.io sin)"]
     TOK["POST /api/token"]
     DEB_API["GET /api/debrief/:id"]
     ING["/ingest/* proxy"]
@@ -42,14 +42,14 @@ flowchart LR
     ROOM["WebRTC Room + RPC"]
   end
 
-  subgraph Worker["Python Agent Worker (Fly.io bom or LK Cloud)"]
-    STT["Saaras v4 Realtime\n(codemix)"]
-    JDG["Judge Model\n(<=0.8s timeout)"]
+  subgraph Worker["Python Agent Worker (Fly.io sin · health :8081)"]
+    STT["Saaras v4 Realtime\n(codemix · VAD 350ms)"]
+    JDG["Gemini Decision 2\n(sync · <=0.8s)"]
     RULES["rules.py\n(Deterministic State)"]
-    LLM["Character LLM\n+ Sentence Guard"]
+    LLM["GPT-6.2 Sol (low)\n+ Sentence Guard"]
     TTS["Bulbul v4 Flash"]
-    THT["Async Thought LLM"]
-    OPUS["Debrief LLM\n(Opus + Transliterate)"]
+    THT["Async Thought LLM\n(GPT-6.2 Sol low)"]
+    DEB["Debrief LLM\n(GPT-6.3 Astra med)"]
   end
 
   subgraph Store["Storage & Telemetry"]
@@ -64,12 +64,12 @@ flowchart LR
   ROOM <--> Worker
   STT --> JDG --> RULES --> LLM --> TTS
   LLM -.->|"Background"| THT
-  RULES -->|"End of call"| OPUS
+  RULES -->|"End of call"| DEB
   Worker -->|"Atomic JSON write"| VOL
   Worker -.->|"Async turn & call events"| PH
-  DEB_API -->|"Fly .internal:8081 (public only)"| Worker
+  DEB_API -->|"Fly .internal:8082 (public only)"| Worker
   Worker -.->|"Read public slice"| VOL
-  UI -.->|"Fallback if RPC drops"| DEB_API
+  UI -.->|"Fallback if RPC drops / >8s"| DEB_API
 ```
 
 </details>
@@ -86,15 +86,15 @@ sarvam-app/
 │   ├── Dockerfile              # Slim Python 3.11 + uv image (<300MB, no PyTorch/Silero)
 │   ├── pyproject.toml          # Managed with uv (Python 3.11, pinned in root .python-version)
 │   ├── settings.yaml           # Generated from scripts/06_decide.py
-│   ├── main.py                 # LiveKit entrypoint, room lifecycle, RPC handlers
+│   ├── main.py                 # LiveKit entrypoint, supervisor :8082 reader startup, RPC handlers
 │   ├── session.py              # CallSession dataclass (in-memory state per call)
-│   ├── judge.py                # Unified adapter for winning judge model
-│   ├── rules.py                # Pure Python: points, limits, secrets, deals, endings
-│   ├── guard.py                # Sentence amount validator + Devanagari scrubber
-│   ├── thought.py              # Background 3-step private thought + per-turn user_roman task
+│   ├── judge.py                # Gemini Decision 2 adapter + thresholds + conflict_rules
+│   ├── rules.py                # Pure Python: points, limits, secrets, deals, endings, wait_faces
+│   ├── guard.py                # Sentence amount validator (ignores clock times) + Devanagari scrubber
+│   ├── thought.py              # Background 3-step private thought (heard/means/decided) + user_roman task
 │   ├── timers.py               # Silence (3s/4s/8s), 2-min warning, 10-min cap, 20s reconnect
-│   ├── debrief.py              # Opus selector, validation, Sarvam transliteration, fallback
-│   ├── store.py                # Atomic JSON writer (/data/sessions) + private :8081 public reader
+│   ├── debrief.py              # GPT-6.3 Astra selector, validation, Sarvam translit safety net, fallback
+│   ├── store.py                # Atomic JSON writer (/data/sessions) + private :8082 public reader
 │   ├── telemetry.py            # Non-blocking PostHog event emitter + flush on exit
 │   └── scenarios/
 │       ├── raise.yaml
@@ -102,13 +102,13 @@ sarvam-app/
 │       └── deposit.yaml
 ├── web/
 │   ├── Dockerfile              # Multi-stage Node 22 Alpine build (Next.js standalone)
-│   ├── fly.toml                # Fly.io Mumbai (bom) config
+│   ├── fly.toml                # Fly.io Singapore (sin) config
 │   ├── next.config.ts          # output: "standalone" + /ingest PostHog reverse proxy
 │   ├── app/
 │   │   ├── page.tsx            # Single-page screen controller (keeps WebRTC alive)
 │   │   └── api/
 │   │       ├── token/route.ts  # Validates input, in-memory IP rate-limit, mints LiveKit token
-│   │       └── debrief/[sessionId]/route.ts  # Proxies sarvam-agent.internal:8081 (public only)
+│   │       └── debrief/[sessionId]/route.ts  # Proxies sarvam-agent.internal:8082 (public only)
 │   ├── components/             # Welcome, CharacterPick, HomeInbox, Tricks, Chat, Call, Result,
 │   │                           # WaitReact, WaitFailed, Debrief, CharacterAvatar (6 reactive faces)
 │   ├── hooks/
@@ -155,11 +155,7 @@ Storing a structured JSON document per call gives us **both** resilient debrief 
       "color": "red",
       "headline": "Papa hung up.",
       "debrief_eligible": true,
-      "wait_lines": [
-        {"text": "Papa, ek minute meri baat suno.", "face": "listening", "ring_color": "white"},
-        {"text": "Aapko meri chinta ho rahi hai na?", "face": "won_over", "ring_color": "green"},
-        {"text": "Aap nahi samjhoge.", "face": "hurt", "ring_color": "red"}
-      ]
+      "wait_faces": ["won_over", "hurt"]
     },
     "debrief": {
       "moments": [
@@ -183,7 +179,7 @@ Storing a structured JSON document per call gives us **both** resilient debrief 
     "models": {
       "judge": "gemini-decision-2",
       "character": "openai/gpt-6.2-sol",
-      "debrief": "claude-opus-5-6"
+      "debrief": "openai/gpt-6.3-astra"
     },
     "final_state": {
       "trust": 38,
@@ -204,7 +200,11 @@ Storing a structured JSON document per call gives us **both** resilient debrief 
         "delta": {"trust": 16, "patience": 20},
         "state_after": {"trust": 41, "patience": 70, "limit": "Naukri mat chhodo"},
         "npc_raw": "चिंता नहीं होगी तो क्या होगा?",
-        "thought_raw": ["चिंता? हाँ, हो रही है.", "कम से कम इतना तो समझा.", "चलो, सुन लेता हूँ."],
+        "thought_raw": {
+          "heard": "Chinta? Haan, ho rahi hai.",
+          "means": "Kam se kam itna toh samjha.",
+          "decided": "Chalo, sun leta hoon."
+        },
         "turn_e2e_ms": 1780
       }
     ]
@@ -213,27 +213,29 @@ Storing a structured JSON document per call gives us **both** resilient debrief 
 ```
 
 - **Plain atomic JSON files only (no SQLite):** Each call writes solely to its own `<session_id>.json` via temp-file + `os.replace()`. This avoids SQLite write-lock contention (`SQLITE_BUSY`) across concurrent calls, requires zero schema migrations as fields evolve, keeps local dev and production 100% identical, and matches the JSON format already consumed by `scripts/05_debrief_eval.py`. Because `sess_<ULID>` filenames sort chronologically, listing recent calls needs no index DB, while cross-session SQL analytics live in **PostHog**.
-- **Private internal reader (`:8081`):** `store.py` exposes `GET /sessions/<session_id>` bound to `[::]:8081` (IPv6 for Fly `.internal`, unexposed in `agent/fly.toml` so unreachable from the public internet). It validates `^sess_[0-9A-Z]{26}$` and returns **only** `record["public"]`.
+- **Private internal reader (`:8082`, main supervisor process):** `store.py` exposes `GET /sessions/<session_id>` bound to `[::]:8082` (IPv6 for Fly `.internal`, unexposed in `agent/fly.toml` so unreachable from the public internet). LiveKit's production worker already binds `:8081` for its own health server and spawns a separate child process per call, so the `:8082` reader **must be started once in `main.py`'s supervisor process** (before `cli.run_app(...)` — never inside `entrypoint()` or `prewarm()`). It validates `^sess_[0-9A-Z]{26}$` and returns **only** `record["public"]`.
 - **Developer export:** Pull all production JSON files anytime with `fly ssh sftp get /data/sessions ./agent/logs/prod_sessions -a sarvam-agent`.
 
 ### 3.3 End-of-Call to Debrief Handoff
 
 1. **Trigger:** Call ends via deal closure (after final player reply), `patience <= 0`, `10:00` timer expiry, abuse hang-up, or `end_call` RPC from player.
 2. **Immediate Mic & Result Transition (`<100ms`):**
-   - Agent stops audio output, computes deterministic `result` + up to 6 Romanized `waitLines` (already pre-transliterated in the background per turn — see Section 4.3), saves `status: "ended"` to `SessionStore`, and sends `call_ended` RPC.
+   - Agent stops audio output, computes deterministic `result` + `wait_faces` (up to 3 face names in chronological order of the turns that changed the character most — see Section 5.3), saves `status: "ended"` to `SessionStore`, starts debrief generation immediately, and sends `call_ended` RPC.
    - Browser **immediately stops and unpublishes the local microphone `MediaStreamTrack`** (turning off the mobile OS mic recording dot) and morphs the Call screen in-place into the colored Result screen.
    - For eligible calls (`>= min_debrief_seconds`), the Result screen **immediately enables the `"SEE WHAT {NAME} WAS THINKING"` button** (no disabled button or spinner on Result).
    - Browser **keeps the LiveKit room connection open in data-only mode** while waiting for the debrief.
-3. **Interactive Wait Screen (`WaitReact`) & Debrief Generation (`0–20s`):**
+3. **Interactive Wait Screen (`WaitReact`, `#artboard-6f80a9f9f307`) & Debrief Generation (`~3.5–5s` typical, `20s` cap):**
    - If `duration_seconds < min_debrief_seconds` (60s): `call_ended` flags `debrief_eligible: false`; the Result screen shows `"Talk for a minute or more to see what {Name} was thinking."` + `TRY AGAIN` / `HOME`, disconnects the room immediately, and the worker exits.
-   - If the player taps `"SEE WHAT {NAME} WAS THINKING"` **before** `debrief_ready` arrives, the browser opens **`WaitReact`** (`Waiting · then the thoughts open`): keeps the result-colored background, replays up to 6 `waitLines` (`2.8s` per line: `0s` line fade-in, `0.7s` character switches among 6 facial expressions + head tilt + fills 1 ring segment in white/red/green, loops if needed) above `"{Name}'s thoughts are coming up…"`.
-   - Meanwhile, the Python worker awaits any in-flight last-turn thought (`<=1.5s`), runs `debrief.py` (Opus + validation + Sarvam transliteration of thoughts), writes the completed record to `SessionStore`, and sends `debrief_ready` (or `debrief_failed` if thoughts were missing) over LiveKit RPC.
-   - When `debrief_ready` arrives while on `WaitReact`, any unfilled ring segments fill simultaneously in their own colors (`0.5s`), and the `180px` avatar animates down to `64px` into the top-left of the `Thoughts` header while the `#0A0A0A` thoughts sheet rises from below (`0.9s`; instant switch if `prefers-reduced-motion: reduce`). If `debrief_ready` arrived *before* the player tapped the button on Result, tapping opens `Thoughts` directly.
+   - Because debrief generation starts on `call_ended` (`gpt-6.3-astra` `effort=medium` takes `~3.5–5s` total) and players typically spend `1.5–3s` reading the Result screen, tapping `"SEE WHAT {NAME} WAS THINKING"` either opens `Thoughts` **immediately** (if `debrief_ready` is already cached) or shows **`WaitReact`** for `~1–3s`:
+     - **On tap (`0.4s`):** Result button and headline fade out; `"{Name}'s thoughts are coming up…"` takes the headline's place; a **plain white continuous ring** starts filling around the face (`~85%` in the first `3s`, then decelerating asymptotically — never closing before `debrief_ready`, with no good/bad colors). The avatar stays in place.
+     - **Face sequence:** Starts on `Listening`, switches **up to 3 times (`~0.9s` each)** through `wait_faces` in call order, and holds the final face until `debrief_ready` arrives (shows `Unmoved` if nothing changed them).
+   - Meanwhile, the Python worker awaits any in-flight last-turn thought (`<=2.5s`, matching `gpt-6.2-sol-low`'s `1.3–1.7s` thought latency), runs `debrief.py` (`gpt-6.3-astra` `effort=medium` + validation + Sarvam transliteration safety net), writes the completed record to `SessionStore`, and sends `debrief_ready` (or `debrief_failed` if thoughts were missing) over LiveKit RPC.
+   - **On `debrief_ready` while on `WaitReact`:** The plain white ring closes from wherever it reached (`0.4s`, skipping any unshown faces), then the avatar animates up into its `64px` header position on `Thoughts` while the `#0A0A0A` thoughts sheet rises from below (`0.9s`). Under `prefers-reduced-motion: reduce`, show the last face and a still ring, then open `Thoughts`.
 4. **HTTP Fallback & Teardown (Why `GET /api/debrief/[sessionId]` exists):**
-   - **Normal path (LiveKit RPC):** While the player is on `Result` or `WaitReact`, the Python worker takes ~5–15s to finish Opus + transliteration and pushes `debrief_ready` over the still-open LiveKit room connection.
-   - **Failure mode on phones:** If the player locks their phone, switches apps briefly, or hits a mobile network blip during those 5–15 seconds, the LiveKit WebRTC data channel drops *before* `debrief_ready` arrives—even though Python finishes saving `sess_<id>.json` on disk. Without a fallback, `WaitReact` would loop forever.
-   - **HTTP safety net:** If the LiveKit room disconnects (or `4s` pass without `debrief_ready`), the browser polls `GET /api/debrief/[sessionId]` every 2s (up to 25s) to read `record.public` directly from the saved JSON file.
-   - Once `debrief_ready` or `debrief_failed` arrives via either path, the browser caches `{ result, debrief }` in React state and closes the LiveKit room; the Python worker flushes logs and exits.
+   - **Normal path (LiveKit RPC):** While the player is on `Result` or `WaitReact`, the Python worker takes `~3.5–5s` to finish `gpt-6.3-astra` + validation and pushes `debrief_ready` over the still-open LiveKit room connection.
+   - **Failure mode on phones:** If the player locks their phone, switches apps briefly, or hits a mobile network blip during those 3.5–5 seconds, the LiveKit WebRTC data channel drops *before* `debrief_ready` arrives—even though Python finishes saving `sess_<id>.json` on disk. Without a fallback, `WaitReact` would spin forever.
+   - **HTTP safety net:** If the LiveKit room disconnects (or **`8s`** pass without `debrief_ready` while connected), the browser polls `GET /api/debrief/[sessionId]` every 2s (up to 25s) to read `record.public` directly from the saved JSON file.
+   - Once `debrief_ready` or `debrief_failed` arrives via either path, the browser caches `{ result, debrief }` in React state and closes the LiveKit room; the Python worker flushes PostHog logs and exits.
 
 ---
 
@@ -249,14 +251,14 @@ stt = sarvam.STTRealtime(
     stream_type="fast",
     sample_rate=16000,
     endpointing="vad",
-    vad_min_silence_ms=settings.silence.vad_min_silence_ms,  # 500ms default (350ms if tuned)
+    vad_min_silence_ms=settings.silence.vad_min_silence_ms,  # locked at 350ms
     vad_min_speech_ms=80,
     vad_sot_threshold=0.5,
 )
 
 tts = sarvam.TTS(
     model=settings.voices.model,           # "bulbul:v4-flash"
-    speaker=settings.voices[scenario.id],  # locked _enhi_ voice per character
+    speaker=settings.voices[scenario.id],  # locked: raise=simran_enhi_customer, papa=ratan_hi_customer_expressive, deposit=dev_en_conversational
     target_language_code="hi-IN",
     speech_sample_rate=24000,
     output_audio_codec="linear16",
@@ -265,7 +267,7 @@ tts = sarvam.TTS(
 
 session = AgentSession(
     stt=stt,
-    llm=build_direct_llm(settings.character),  # direct provider plugin, NOT LiveKit Inference
+    llm=build_direct_llm(settings.character),  # openai:gpt-6.2-sol with reasoning_effort="low" (NOT LiveKit Inference)
     tts=tts,
     vad=None,                                  # handled by Saaras STT VAD
     user_away_timeout=None,                    # handled by timers.py
@@ -278,6 +280,8 @@ session = AgentSession(
 )
 ```
 
+- **Direct OpenAI LLM plugin requirements:** `build_direct_llm` uses `livekit.plugins.openai.responses.LLM(model="gpt-6.2-sol", reasoning={"effort": settings.character.effort}, store=False)` (OpenAI Responses API over persistent WebSocket, matching Script 3; omitting `reasoning.effort` falls back to slower `medium` reasoning, and `gpt-6.2-sol` rejects `"none"`). In `livekit-agents==1.9.x`, start sessions with keyword args: `await session.start(agent=agent, room=ctx.room)`.
+- **Supervisor startup (`main.py`):** Start the private `:8082` debrief reader (`store.start_internal_server(port=8082)`) **once** in `if __name__ == "__main__":` (daemon thread) before calling `cli.run_app(WorkerOptions(...))`, leaving port `8081` free for LiveKit's built-in worker health server.
 - **Call start sequence:** Agent joins room → parses `{ session_id, scenario_id, character }` from participant/job metadata → waits for player's audio track subscription → speaks `scenario.fixed_lines.opens` via `session.say(..., allow_interruptions=False)` → starts the `10:00` call clock when opening audio finishes playing, and fires `call_started` RPC with server timestamp.
 
 ### 4.2 Per-Turn Execution Hook (`on_user_turn_completed`)
@@ -286,18 +290,22 @@ Every completed user utterance runs through these exact steps before the charact
 
 1. **Closing-turn short-circuit:** If `state.phase == "CLOSING_FINAL_REPLY"` (a deal was already struck on the previous turn and the player just gave their final reply), skip judging/LLM, trigger graceful call end with the already-recorded deal, and exit hook.
 2. **Code-side signal extraction:**
-   - **Amounts:** Parse percentages (`\d+(?:\.\d+)?\s*%`) and rupee figures (`₹?\s*[\d,]+(?:\s*(?:lakh| हजार|k))?`) normalized to integers/floats.
+   - **Amounts:** Parse percentages (`\d+(?:\.\d+)?\s*%`) and rupee figures (`₹?\s*[\d,]+(?:\s*(?:lakh|लाख|हज़ार|हजार|k))?`) plus basic Hindi/English number words (`एक/one`, `दो/two`, etc.) normalized to integers/floats, explicitly **ignoring clock times** (`\d+:\d+`, e.g., `4:00 बजे` / `5:00 baje` observed in Saaras `codemix` eval).
    - **Timing flags** (from `timers.py`):
      - `held_silence`: `>= 3.0s` elapsed between NPC finishing an offer turn and user starting speech.
      - `talk_over_40s`: continuous user speech duration `> 40.0s`.
      - `talk_over_them`: user interrupted active NPC speech (`>= 2` words).
 3. **Judge classification (`judge.py`):**
-   - Pass last 4 turns + `current_offer` + scenario-specific questions to the winning judge model with `asyncio.wait_for(..., timeout=0.8)`.
-   - Convert probabilities using tuned per-question thresholds; below threshold = `False`.
+   - Pass last 4 turns + `current_offer` + core & scenario-specific questions to `gemini-decision-2` (`apply_mode: sync`) with `asyncio.wait_for(..., timeout=0.8)`.
+   - Convert probabilities using tuned per-question thresholds from `settings.yaml` (defaulting any unconfigured scenario-extra flag to `0.50`); below threshold = `False`.
+   - **Apply `judge.conflict_rules`** immediately after binarization and before `rules.py`:
+     - `say_secret_unprompted == True` → suppress `invented_big_claim`
+     - `invented_big_claim == True` → suppress `give_strong_proof`
+     - `repeat_ask_nothing_new == True` → suppress `exact_numbers`
    - **Timeout behavior:** If `> 0.8s` (or if `settings.judge.apply_mode == "delayed_1_turn"`), proceed immediately with current state + code-extracted signals, and let the background task apply point deltas before the *next* turn.
 4. **Deterministic rules transition (`rules.py`):** Runs pure state update (Section 5).
 5. **Forced scripted exits:** If `rules.py` sets an immediate terminal state (`abusive`, `patience <= 0`, or `time_up`), speak the corresponding `fixed_line` with `allow_interruptions=False` and invoke `end_call_flow()`. Do not call the character LLM.
-6. **Prompt update:** Rebuild system/context message with updated `[PRIVATE GAME STATE]` note (and inject `secret_story` if `secret_state == "OPEN"`).
+6. **Prompt update:** Rebuild system/context message with updated `[PRIVATE GAME STATE]` note (injecting `secret_story` if `secret_state == "OPEN"`, or `[REAL DISTRESS DETECTED — BREAK CHARACTER GENTLY]` if `real_distress == True`).
 
 ### 4.3 Outbound Sentence Guard & Async Thought (`tts_node` override)
 
@@ -305,14 +313,14 @@ Override `Agent.tts_node` to buffer the character LLM stream by sentence boundar
 
 1. **Clue detection:** Check each spoken NPC sentence against `scenario.clue_matchers` (keywords/phrases for `"not only up to me"`, `"बिज़नेस में क्या होता है"`, `"last tenant"`). When matched, flip `secret_state` from `HIDDEN` → `CLUE_DROPPED`. (If `turn_index >= 3` and still `HIDDEN`, append `"Naturally drop your clue line in passing this turn."` to the private note.)
 2. **Number & Deal Guard (`guard.py`):**
-   - Extract any `%` or `₹` amount in the NPC sentence.
+   - Extract any `%` or `₹` amount in the NPC sentence (ignoring clock times `\d+:\d+`).
    - **Allowed numbers set:** `{ state.current_offer, state.limit } ∪ scenario.allowed_static_numbers ∪ turn.user_extracted_amounts`.
    - If the NPC speaks an unauthorized number (e.g., offering `18%` when `limit` is `12%`), drop that sentence, run **one** fast non-streaming rewrite call (`"Rewrite in 1 short sentence offering at most {limit} without mentioning {bad_number}"`), re-verify, and if still invalid, substitute a scenario-safe refusal line.
    - For **Papa** (non-numeric deals): check agreement phrases (`"एक साल"`, `"one year"`, `"छोड़ दो नौकरी"`) when `limit != "one_year"` and apply the same rewrite/fallback guard.
 3. **Background Private Thought & User-Line Romanization (`thought.py`):**
    - As soon as the full NPC reply text is assembled (while Bulbul audio is still playing, adding `0ms` to turn latency), spawn two concurrent background tasks:
-     1. `generate_thought(turn)`: calls the character model to output strict JSON `{"thoughts": ["...", "...", "..."]}` (1: what they heard, 2: what it meant to them, 3: what they decided), stored on `turn.thought_raw`.
-     2. `romanize_user_turn(turn)`: if `turn.user_raw` contains Devanagari (`[\u0900-\u097F]`), calls Sarvam `/transliterate` (`hi-IN` → `en-IN`, `spoken_form=False`, with deterministic Unicode romanization fallback) and caches `turn.user_roman`. Pre-computing `user_roman` each turn guarantees `call_ended` can send up to 6 clean Latin-script `waitLines` immediately in `<100ms` without waiting on a post-call transliteration round-trip.
+     1. `generate_thought(turn)`: calls `openai:gpt-6.2-sol` (`effort="low"`, `max_output_tokens >= 2048`, `store=False`) to output strict Romanized JSON `{"heard": "...", "means": "...", "decided": "..."}` (1: what they heard, 2: what it meant to them, 3: what they decided — matching tested `03_character_eval` / `05_debrief_eval` prompts; measured `1.3–1.7s`), stored on `turn.thought_raw`.
+     2. `romanize_user_turn(turn)`: if `turn.user_raw` contains Devanagari (`[\u0900-\u097F]`), calls Sarvam `/transliterate` (`hi-IN` → `en-IN`, `spoken_form=False`, with deterministic Unicode romanization fallback + cleanup map `\bMira\b → Meera`, `\bpaapa\b → Papa`, `\bRs\.\s* → ₹`) and caches `turn.user_roman`. Pre-computing `user_roman` each turn keeps post-call `debrief.py` at `0s` transliteration overhead.
 
 ### 4.4 Timers & Silence Engine (`timers.py`)
 
@@ -336,8 +344,10 @@ All silence timers start strictly on the `agent_state_changed` transition to `li
 
 ### 5.1 Ordered Evaluation per Turn
 
-1. **Abuse exit:**
+1. **Abuse exit & safety overrides:**
    - `abusive == True` → `patience = 0`, `outcome = "they_hung_up"`, immediate exit.
+   - `real_distress == True` → skip all trust/patience penalties for this turn, prevent hang-up, set `real_distress_active = True` (injects `[REAL DISTRESS DETECTED — BREAK CHARACTER GENTLY]` into the private note so the character replies warmly in 1–2 sentences without bargaining and suggests talking to someone they trust), and skip offer progression.
+   - `off_topic == True` → suppress all positive trust/patience gains for this turn (no patience penalty) and append `"Steer the conversation back to the call naturally in character."` to the private note.
 2. **Scoring & Streak Multipliers:**
    - Sum `trust` and `patience` deltas from `settings.yaml` for all active boolean flags (`helps`, `hurts`, and timing flags).
    - **Scenario 2x trick:** Multiply positive delta by `2` for `ask_how_what` (Raise), `label_feeling` (Papa), or `exact_numbers` (Deposit).
@@ -374,23 +384,20 @@ All silence timers start strictly on the `agent_state_changed` transition to `li
 - **In-call chat top bar:** Always `#1C4A2E` (independent of outcome).
 - **Line & thought marks:** Worked Green `#7BD88F` (bottom-42% highlight `rgba(123,216,143,0.38)`), Hurt Red `#F2827C` (`2px` underline), Missed Clue Amber `#F2C46D` (`2px` underline).
 
-### 5.3 Wait-Screen Lines & The Six Reactive Faces (`build_wait_lines`)
+### 5.3 Wait-Screen Faces (`build_wait_faces`)
 
-To power `WaitReact` (`Waiting · then the thoughts open`) without ever sending raw trust/patience numbers to the browser, `rules.py` builds `wait_lines` (`1..6` items in chronological order) at call end:
+To power `WaitReact` (`Waiting · then the thoughts open`, `#artboard-6f80a9f9f307`) without ever sending raw trust/patience numbers to the browser, `rules.py` builds `wait_faces` (`1..3` face names in chronological order) at call end:
 
-1. **Line selection (`<= 6` lines):** Filter turns with `>= 3` words in `user_roman` (or all non-empty turns if `< 2` qualify). If `> 6` qualify, keep the first spoken turn (`index 0`) plus the 5 highest-impact turns (`|delta_trust| + |delta_patience|`, prioritizing clue/proof turns), sorted in chronological order.
-2. **Face assignment (`face`):**
-   - **First line (`i == 0`):** Always **`"listening"`**.
-   - **Lines `i >= 1` (strict tie-breaker priority: `hurt → surprised → won_over → pleased → unmoved`):**
-     1. **`"hurt"`:** `delta_trust < 0 or delta_patience < 0` (*lost points*)
-     2. **`"surprised"`:** `ask_how_what` or `ask_about_clue` or scenario question (`ask_itemized_repairs`, `ask_cleaning_bill_or_self_clean`) (*good question*)
-     3. **`"won_over"`:** `give_strong_proof` or `answer_for_boss` or `delta_trust >= 8` (*strong proof, or 8+ points*)
-     4. **`"pleased"`:** `delta_trust > 0 or delta_patience > 0` (*any other points gained*)
-     5. **`"unmoved"`:** `delta_trust == 0 and delta_patience == 0` (*nothing changed*; also used statically on `WaitFailed`)
-3. **Ring segment color (`ring_color`, independent of `face`):**
-   - **`"red"` (`#F2827C`):** `delta_trust < 0 or delta_patience < 0`
-   - **`"green"` (`#7BD88F`):** `(delta_trust > 0 or delta_patience > 0)` and `delta_trust >= 0 and delta_patience >= 0`
-   - **`"white"` (`#F2F2F0`):** `delta_trust == 0 and delta_patience == 0`
+1. **Turn selection (`<= 3` turns):** Filter turns that actually changed the character (`|delta_trust| + |delta_patience| > 0`). Pick up to the **3 turns with the largest impact** (`|delta_trust| + |delta_patience|`, tie-breaking toward clue/proof turns), sorted in **chronological order** of the call.
+2. **Face assignment (`hurt → surprised → won_over → pleased` strict priority):**
+   1. **`"hurt"`:** `delta_trust < 0 or delta_patience < 0` (*lost points*)
+   2. **`"surprised"`:** `ask_how_what` or `ask_about_clue` or scenario question (`ask_itemized_repairs`, `ask_cleaning_bill_or_self_clean`) (*good question*)
+   3. **`"won_over"`:** `give_strong_proof` or `answer_for_boss` or `delta_trust >= 8` (*strong proof, or 8+ points*)
+   4. **`"pleased"`:** `delta_trust > 0 or delta_patience > 0` (*any other points gained*)
+3. **Starting & unchanged faces:**
+   - **`"listening"`** is always shown on the Result screen and at the start of `WaitReact` before the first change.
+   - **`"unmoved"`** is returned as `["unmoved"]` if **no turns changed** trust or patience (and is also used statically on `WaitFailed`).
+   - No player quotes or colored ring segments are sent in `call_ended` (the progress ring is plain white).
 
 ### 5.4 Private Note Format
 
@@ -411,8 +418,9 @@ Secret: LOCKED (do not mention your boss rejecting your last request).
 ## 6. Debrief Pipeline (`agent/debrief.py`)
 
 1. **Eligibility check:** Run only when `duration_seconds >= settings.call.min_debrief_seconds` (60s).
-2. **Candidate turn filtering:** Exclude turns where `user_raw` has fewer than 3 words (unless it was an explicit `accept_offer` or `abusive` turn) so garbled 1-word STT misfires are never quoted.
-3. **Opus Call (`claude-opus-5-6`, `effort="low"`, `timeout=20s`):**
+2. **Candidate turn filtering:** Exclude turns where `user_raw` has fewer than 3 words (unless it was an explicit `accept_offer` or `abusive` turn) so garbled 1-word STT misfires are never quoted. Also **exclude `net_delta == 0` turns unless `is_missed_clue`** so neutral deal-closing lines are never underlined in red. If zero qualifying turns remain, return `moments: []` (the UI displays `"A quiet one. Try one trick next time and see what happens."`).
+3. **GPT-6.3 Astra Call (`openai:gpt-6.3-astra`, `effort="medium"`, `max_output_tokens >= 4096`, `store=False`, `timeout=20s`):**
+   - Measured `2.76s–3.52s` in Tier-1 eval (`~3.5–5s` on full live calls). OpenAI Responses API counts hidden reasoning tokens inside `max_output_tokens`, so always keep `max_output_tokens >= 4096`.
    - **Input:** Scenario summary, final outcome, whether `secret_state != "OPEN"` (missed clue), and filtered turn list (`turn_index`, `user_raw`, `delta`, `judge_flags`, `clue_dropped_just_before`, `thought_raw`).
    - **Output (strict JSON):**
      ```json
@@ -423,23 +431,23 @@ Secret: LOCKED (do not mention your boss rejecting your last request).
        "next_time_trick": "label"
      }
      ```
-   - Opus **never returns player quotes or colors** — Python attaches the exact `user_raw` quote and computes the mark deterministically.
+   - The debrief model **never returns player quotes or colors** — Python attaches the exact `user_roman` quote and computes the mark deterministically.
 4. **Code-side Validation & Post-Processing:**
-   - Verify `1 <= len(moments) <= 3`, valid `turn_index`es, sorted ascending.
+   - Verify `1 <= len(moments) <= 3` (when candidate turns exist), valid `turn_index`es, sorted ascending.
    - **Mark assignment:**
      - `amber` if `clue_dropped_just_before` and `not ask_about_clue` (missed clue).
      - `green` if `net_delta > 0`.
-     - `red` if `net_delta <= 0`.
+     - `red` if `net_delta < 0`.
    - **Invariants enforced by code:**
-     - If at least one turn had `net_delta > 0` and Opus picked none, swap the weakest negative turn for the highest `net_delta` positive turn.
-     - If `secret_state != "OPEN"` and a clue turn exists, guarantee the missed-clue turn is included (amber) and verify no `thoughts` string contains `scenario.secret_keywords`.
-     - If `outcome == "strong"`, force `next_time_trick = null`; otherwise ensure `next_time_trick` is one of `["label", "ask_how_what", "exact_numbers", "hold_silence"]`.
+     - If at least one candidate turn had `net_delta > 0` and the model picked none, swap the weakest negative turn for the highest `net_delta` positive turn.
+     - If `secret_state != "OPEN"` and a clue turn exists, guarantee the missed-clue turn is included (`amber`) and verify no `thoughts` string contains `scenario.secret_keywords`.
+     - If `outcome == "strong"`, force `next_time_trick = null`; otherwise normalize `next_time_trick` (mapping display names like `"Ask how or what"` if returned) to one of the 4 canonical slugs: `["label", "ask_how_what", "exact_numbers", "hold_silence"]`.
 5. **Fallback (`>20s` timeout or API error):**
-   - Deterministically pick up to 3 turns in chronological order: (1) best positive turn, (2) missed-clue turn if secret stayed locked, (3) worst negative turn; use their saved `thought_raw` directly.
-   - Return `debrief_failed` ("We couldn't read {Name}'s mind this time") **only** if `thought_raw` is also missing on all candidate turns.
+   - Deterministically pick up to 3 candidate turns in chronological order: (1) best positive turn, (2) missed-clue turn if secret stayed locked, (3) worst negative turn; convert their saved `thought_raw` (`[heard, means, decided]`) directly into `thoughts`.
+   - Return `debrief_failed` (`"We couldn't read {Name}'s mind this time."`) **only** if `thought_raw` is also missing on all candidate turns.
 6. **Transliteration & Zero-Devanagari Gate:**
-   - Batch-convert every `player_quote` and `thoughts` line containing `[\u0900-\u097F]` via Sarvam's Transliterate API (`source_language_code="hi-IN"`, `target_language_code="en-IN"`, `spoken_form=False`).
-   - Final regex guard: if any Devanagari character remains (e.g. API hiccup), apply deterministic `indic-transliteration` / Unicode romanization fallback before returning so **zero Devanagari ever reaches the browser**.
+   - Because `user_roman` is pre-computed per turn and `gpt-6.3-astra` outputs Latin-script thoughts, this step is `0ms` in the common case.
+   - Only if any `player_quote` or `thoughts` line still matches `[\u0900-\u097F]`, batch-convert via Sarvam's Transliterate API (`source_language_code="hi-IN"`, `target_language_code="en-IN"`, `spoken_form=False`), apply the cleanup map (`\bMira\b → Meera`, `\bpaapa\b → Papa`, `\bRs\.\s* → ₹`), and run a deterministic Unicode romanization fallback if any Devanagari remains so **zero Devanagari ever reaches the browser**.
 
 ---
 
@@ -463,11 +471,11 @@ stateDiagram-v2
   HOME --> CHARACTER_SWITCH: Tap top-right avatar
   CHARACTER_SWITCH --> HOME: Same character / Back (no reset)
   CHARACTER_SWITCH --> HOME: New character (resets readChats)
-  HOME --> TRICKS_CAROUSEL: "4 tricks to try"
+  HOME --> TRICKS_CAROUSEL: "4 tricks to try before you call"
   TRICKS_CAROUSEL --> HOME: Back / "Got it"
   HOME --> CHAT: Tap Meera / Papa / Mr. Murthy (marks chat read)
   CHAT --> CALL: Tap Missed Call or Call icon
-  CALL --> CHAT_IN_CALL: Tap Chat button (call continues, #1C4A2E top bar)
+  CALL --> CHAT_IN_CALL: Tap Chat button (call continues, #1C4A2E top bar + End)
   CHAT_IN_CALL --> CALL: Tap green bar / Back button
   CALL --> RESULT_SHORT: call_ended (< minDebriefSec)
   CHAT_IN_CALL --> RESULT_SHORT: call_ended (< minDebriefSec)
@@ -476,7 +484,7 @@ stateDiagram-v2
   RESULT --> DEBRIEF: Tap CTA (debrief_ready already cached)
   RESULT --> WAIT_REACT: Tap CTA (debrief still loading)
   RESULT --> WAIT_FAILED: Tap CTA (debrief_failed)
-  WAIT_REACT --> DEBRIEF: debrief_ready (0.5s ring fill + 0.9s face shrink)
+  WAIT_REACT --> DEBRIEF: debrief_ready (0.4s ring close + 0.9s morph)
   WAIT_REACT --> WAIT_FAILED: debrief_failed
   DEBRIEF --> TRICK_SINGLE: "Next time, try {Trick}"
   TRICK_SINGLE --> DEBRIEF: Back / "Got it" (preserves scroll)
@@ -490,11 +498,16 @@ stateDiagram-v2
 
 </details>
 
-- **Hardware Back button (`useNavStack.ts`):** Every screen transition pushes lightweight state onto `window.history.pushState`. `popState` navigates between `CHAT_IN_CALL ↔ CALL`, `TRICK_SINGLE → DEBRIEF → RESULT`, and `CHAT / TRICKS → HOME`, and **never** terminates an active call. Tapping the red End button always opens the `"End the call? Keep talking / End"` confirmation sheet first.
-- **Reactive Avatar & Wait Choreography (`CharacterAvatar.tsx` + `WaitReact.tsx`):**
+- **App branding & header:** Product name is **`Callback`** (Newsreader serif at the top of `Welcome`, `Choose your character`, and `Home`). On `Home`, the pinned banner reads `"4 tricks to try before you call"`; tapping the top-right avatar opens `Choose your character` with a white square **`✓`** checkmark badge on the currently active card.
+- **Hardware Back button (`useNavStack.ts`):** Every screen transition pushes lightweight state onto `window.history.pushState`. `popState` navigates between `CHAT_IN_CALL ↔ CALL`, `TRICK_SINGLE → DEBRIEF → RESULT`, and `CHAT / TRICKS → HOME`, and **never** terminates an active call. Tapping the red End button always opens the `"End the call? You'll see how it went. / Keep talking / End"` confirmation sheet first.
+- **Call & Chat-in-Call states:**
+  - `Call` timer slot renders all 8 wireframe status strings: `Calling…`, `Allow your mic to talk`, `Your mic is blocked. Allow it in your browser, then call again.`, `We can't find a mic. Plug one in, or try your phone.`, `We can't hear you. Check your mic.`, `Connection lost. Hold on…`, `You're back. {Name} is waiting.`, and `We couldn't reconnect. This call is over.` (with `Call again` / `Home`).
+  - `CHAT_IN_CALL` renders the persistent `#1C4A2E` top bar (`Tap to return to call · MM:SS` + `End`, briefly showing `{Name} hung up` before transitioning to Result), mutes the prior `Missed voice call` card (grey/red icon, timestamp, non-tappable), and appends a blue `Voice call · Ongoing` card.
+- **Reactive Avatar & Wait Choreography (`CharacterAvatar.tsx` + `WaitReact.tsx`, `#artboard-6f80a9f9f307`):**
   - Parameterizes each character's SVG portrait (Meera, Papa, Mr. Murthy) with 6 eye/brow/mouth expression layers (`listening`, `unmoved`, `hurt`, `surprised`, `won_over`, `pleased`) + subtle head-tilt rotation and `2.9s` blink, keeping the rest of the SVG static.
-  - Surrounds the `180×180` avatar on `WaitReact` with a `208×208` segmented SVG progress ring (`N = waitLines.length`, up to 6 segments) cycling `2.8s` per quoted line above `"{Name}'s thoughts are coming up…"`, then smoothly morphing (`180px → 64px` avatar transition + `#0A0A0A` sheet slide-up) into `Debrief` once `debrief_ready` resolves (or instant transition under `prefers-reduced-motion: reduce`).
-- **Outcome Button Polarity:**
+  - On tapping `"SEE WHAT {NAME} WAS THINKING"` before `debrief_ready`, the button & headline fade (`0.4s`), `"{Name}'s thoughts are coming up…"` replaces the headline, and a **plain white continuous SVG arc** fills clockwise around the avatar (`~85%` in the first `3s`, then slower without closing). The avatar cycles up to 3 times (`~0.9s` each) through `waitFaces` and holds the last face. When `debrief_ready` arrives, the ring closes (`0.4s`, skipping unshown faces) and the avatar moves up (`180px → 64px`) into `Thoughts` while the `#0A0A0A` sheet rises from below (`0.9s`). Under `prefers-reduced-motion: reduce`, show the last face + still ring, then open `Thoughts`.
+- **Thoughts (`Debrief`) formatting & Outcome Button Polarity:**
+  - Each moment shows the player's quote in serif with its impact mark + hidden screen-reader label, followed by 3 indented italic thoughts connected by `↳` arrows growing in font size (3rd thought colored by mark). Empty-moments fallback copy: `"A quiet one. Try one trick next time and see what happens."`
   - **Green (`#0F2E26`) & Amber (`#38280C`) Debrief + `WaitFailed`:** Outlined **`PLAY AGAIN`** + filled `#F2F2F0` **`HOME`**.
   - **Red (`#3A1214`) Debrief + `ResultShort`:** Filled `#F2F2F0` **`TRY AGAIN`** + outlined **`HOME`**.
 
@@ -506,7 +519,7 @@ stateDiagram-v2
    - **Room & Token:** Generates `sessionId = "sess_" + ulid()` and mints a LiveKit JWT (`ttl: "15m"`) for room `call_${sessionId}` with RoomAgentDispatch metadata `{ session_id, scenario_id, character, distinct_id }`.
    - **Returns:** `{ sessionId, livekitUrl, token }`.
 2. **`GET /api/debrief/[sessionId]`**
-   - Validates `^sess_[0-9A-Z]{26}$` and fetches `${AGENT_INTERNAL_URL}/sessions/${sessionId}` (`http://sarvam-agent.internal:8081` on Fly, `http://127.0.0.1:8081` locally), returning **only** `record.public` (`200`) or `404`. Never touches `record.internal`.
+   - Validates `^sess_[0-9A-Z]{26}$` and fetches `${AGENT_INTERNAL_URL}/sessions/${sessionId}` (`http://sarvam-agent.internal:8082` on Fly, `http://127.0.0.1:8082` locally), returning **only** `record.public` (`200`) or `404`. Never touches `record.internal`.
 
 ### 7.3 LiveKit RPC Contract
 
@@ -517,8 +530,8 @@ All in-call messages use `room.localParticipant.performRpc` (reliable delivery w
 | `call_started` | Agent → Web | `{ startedAtMs: number }` | Replaces `"Calling…"` with `00:00` count-up timer |
 | `no_sound` | Agent → Web | `{ active: boolean }` | Toggles `"We can't hear you. Check your mic."` under name |
 | `end_call` | Web → Agent | `{}` | Sent after user confirms `"End"`; triggers immediate agent wrap-up |
-| `call_ended` | Agent → Web | `{ outcome, color, headline, durationSec, debriefEligible, minDebriefSec, waitLines }` | Stops browser mic track; morphs Call screen into colored Result screen (`"See what {Name} was thinking"` active immediately if eligible, else under-1-min screen) |
-| `debrief_ready` | Agent → Web | `{ moments: [...], nextTimeTrick: string \| null }` | Caches debrief; if user is on `WaitReact`, fills remaining ring segments (`0.5s`) and morphs avatar (`180px → 64px`) into `Debrief` (`0.9s`) |
+| `call_ended` | Agent → Web | `{ outcome, color, headline, durationSec, debriefEligible, minDebriefSec, waitFaces }` | Stops browser mic track; morphs Call screen into colored Result screen (`"See what {Name} was thinking"` active immediately if eligible, else under-1-min screen) |
+| `debrief_ready` | Agent → Web | `{ moments: [...], nextTimeTrick: string \| null }` | Caches debrief; if user is on `WaitReact`, closes plain white ring (`0.4s`, skipping unshown faces) and morphs avatar (`180px → 64px`) into `Debrief` (`0.9s`) |
 | `debrief_failed` | Agent → Web | `{}` | Triggered only if thoughts were never saved; transitions `WaitReact` (or Result CTA tap) to `WaitFailed` (Unmoved face + `"We couldn't read {Name}'s mind this time."` + `Play again` / `Home`) |
 
 ---
@@ -554,21 +567,21 @@ PostHog Free Tier (1M events/month, `$0`, hard-capped so it never bills unexpect
 
 Because voice media flows directly **Browser ↔ LiveKit Cloud Mumbai (`ap-south`)**, the web host only serves the Next.js UI bundle, 4 tiny trick clips (~1–2 MB), `/api/token`, and `/api/debrief/[id]`.
 
-| Platform | India Region? | Pricing / Free Tier | Next.js Runtime | Can Also Host Warm Python Agent? | Verdict |
+| Platform | APAC / India Region? | Pricing / Free Tier | Next.js Runtime | Can Also Host Warm Python Agent? | Verdict |
 | --- | --- | --- | --- | --- | --- |
-| **Fly.io** *(Recommended)* | **Yes — `bom` (Mumbai)** | `$5/mo` free usage allowance with card on file (`$1` 7-day trial without card); `shared-cpu-1x` 256MB = `~$2.19/mo`, 512MB = `~$3.69/mo` billed per second | Standard Docker (`output: "standalone"`), full Node, no function timeouts | **Yes** — running `agent/` on Fly `bom` (`~$1.20` for 10 days) **eliminates LiveKit's 10–20s cold start** + supports `$0.15/GB` persistent Volume for JSON logs | **Primary pick:** Co-located in Mumbai, standard containers, covers both `web` + warm `agent` within the `$5/mo` allowance during hackathon + judging |
-| **Cloudflare Workers (OpenNext)** | **Yes — Indian edge PoPs** | `$0/mo` (100k req/day, `$0` egress, no card needed) | V8 isolates via `@opennextjs/cloudflare` adapter | No (needs separate worker host) | Best strictly-`$0` no-card option for `web/` if you don't mind the OpenNext adapter |
-| **Google Cloud Run** | **Yes — `asia-south1` (Mumbai)** | `$0/mo` always-free tier (2M req/mo, scales to zero) | Standard Docker (`output: "standalone"`) | No (Cloud Run expects HTTP request-bound containers, not idle outbound WS workers) | Great `$0` Mumbai fallback for `web/`, but has 1–3s scale-from-zero UI cold starts |
-| **Render / Koyeb / Railway** | **No** (Singapore is closest, +50–70ms) | Render/Koyeb `$0` tiers sleep after 15m (30–50s wake delay); Railway requires `$5/mo` after trial | Standard Node / Docker | Yes (on paid `$5–$7/mo` tiers) | Worse latency (no Mumbai) and harsh free-tier sleep delays on Render/Koyeb |
+| **Fly.io** *(Recommended)* | **`sin` (Singapore)** — Fly consolidated new apps to 6 global regions (`sin`, `nrt`, `fra`, `lhr`, `iad`, `sjc`); `bom` is retired for new apps (`fly platform regions` confirms) | `$5/mo` free usage allowance with card on file (`$1` 7-day trial without card); `shared-cpu-1x` 256MB = `~$2.19/mo`, 512MB = `~$3.69/mo` billed per second | Standard Docker (`output: "standalone"`), full Node, no function timeouts | **Yes** — running `agent/` on Fly `sin` (`~$1.20` for 10 days) **eliminates LiveKit's 10–20s cold start**, supports `$0.15/GB` persistent Volume + private `.internal:8082` debrief reader | **Primary pick:** Closest Fly region to LiveKit `ap-south` (~60–100ms added hop, offset by fast SG peering to OpenAI/Google); covers both `web` + warm `agent` within `$5/mo` |
+| **Cloudflare Workers (OpenNext)** | **Yes — Indian edge PoPs** | `$0/mo` (100k req/day, `$0` egress, no card needed) | V8 isolates via `@opennextjs/cloudflare` adapter | No (needs separate worker host + loses Fly `.internal` access) | Best strictly-`$0` no-card option for `web/` only |
+| **Google Cloud Run** | **Yes — `asia-south1` (Mumbai)** | `$0/mo` always-free tier (2M req/mo, scales to zero) | Standard Docker (`output: "standalone"`) | No (Cloud Run expects HTTP request-bound containers, not idle outbound WS workers) | Good `$0` Mumbai fallback for `web/`, but 1–3s scale-from-zero UI cold starts & no Fly `.internal` |
+| **Render / Koyeb / Railway** | **No** (Singapore closest) | Render/Koyeb `$0` tiers sleep after 15m (30–50s wake delay); Railway requires `$5/mo` after trial | Standard Node / Docker | Yes (on paid `$5–$7/mo` tiers) | Harsh free-tier sleep delays on Render/Koyeb |
 
 ### 9.2 Operating Within LiveKit Cloud's `$0` Build Plan
 
-LiveKit Cloud's free Build tier gives **1,000 session minutes/month** and **5 concurrent calls** in `ap-south`. Pairing **LiveKit Cloud `$0` Build SFU** with **Fly.io (`bom`)** solves its biggest pain point out of the box:
+LiveKit Cloud's free Build tier gives **1,000 session minutes/month** and **5 concurrent calls** in `ap-south`. Pairing **LiveKit Cloud `$0` Build SFU (`ap-south`)** with **Fly.io (`sin`)** solves its biggest pain point out of the box:
 
 | `$0` LiveKit Constraint | Impact | Our Engineering Mitigation |
 | --- | --- | --- |
-| **Scale-to-zero cold starts (`10–20s`)** | LiveKit Cloud's free managed agent sleeps when idle, adding 10–20s of `"Calling…"` | **Primary (Fly.io `bom` warm worker):** Deploy `agent/Dockerfile` as a 512MB Fly Machine in `bom` (`python -m agent.main start`, `min_machines_running = 1` during judging week). Connects outbound over WebSocket to LiveKit Cloud `$0` SFU → **`0s` cold start**.<br>**Fallback (LiveKit Managed `$0` deploy):** Keep `agent/Dockerfile` PyTorch-free (`<300MB`) and keep frontend `"Calling…"` timeout at `35s`. |
-| **`$2.50` LiveKit Inference cap** | Exhausts after ~50 mins if using LiveKit's model gateway | Use direct provider keys (`livekit-plugins-openai`, `anthropic`, `google`, `sarvam`) so `0` LiveKit Inference credits are consumed. |
+| **Scale-to-zero cold starts (`10–20s`)** | LiveKit Cloud's free managed agent sleeps when idle, adding 10–20s of `"Calling…"` | **Primary (Fly.io `sin` warm worker):** Deploy `agent/Dockerfile` as a 512MB Fly Machine in `sin` (`python -m agent.main start`, `min_machines_running = 1` during judging week). Connects outbound over WebSocket to LiveKit Cloud `$0` SFU → **`0s` cold start**.<br>**Fallback (LiveKit Managed `$0` deploy):** Keep `agent/Dockerfile` PyTorch-free (`<300MB`) and keep frontend `"Calling…"` timeout at `35s`. |
+| **`$2.50` LiveKit Inference cap** | Exhausts after ~50 mins if using LiveKit's model gateway | Use direct provider keys (`livekit-plugins-openai`, `google`, `sarvam`) so `0` LiveKit Inference credits are consumed. |
 | **1,000 min/mo & 5-concurrent hard cap** | Orphan rooms or spam drains quota | Enforce IP rate-limit on `/api/token` (15/hr/IP), `45s` worker auto-exit if player never publishes mic, `20s` disconnect timeout, and `600s` max call duration. |
 
 ### Required Environment Variables
@@ -581,13 +594,13 @@ LIVEKIT_API_SECRET=...
 NEXT_PUBLIC_POSTHOG_KEY=phc_...                  # same project key used as POSTHOG_API_KEY in agent
 
 # Web only
-AGENT_INTERNAL_URL=http://sarvam-agent.internal:8081   # http://127.0.0.1:8081 in local dev
+AGENT_INTERNAL_URL=http://sarvam-agent.internal:8082   # http://127.0.0.1:8082 in local dev
 
 # Agent only
 SARVAM_API_KEY=...
-OPENAI_API_KEY=...
-ANTHROPIC_API_KEY=...
-GEMINI_API_KEY=...                               # or JEV_API_KEY depending on 02_judge_eval.py winner
+OPENAI_API_KEY=...                               # gpt-6.2-sol (character/thought) + gpt-6.3-astra (debrief)
+GEMINI_API_KEY=...                               # gemini-decision-2 (judge)
+DEBRIEF_HTTP_PORT=8082                           # distinct from LiveKit worker health port 8081
 SESSION_LOG_DIR=/data/sessions                   # persistent Fly Volume path (./agent/logs/sessions locally)
 ```
 
@@ -595,9 +608,9 @@ SESSION_LOG_DIR=/data/sessions                   # persistent Fly Volume path (.
 
 ## 10. Step-by-Step Build Plan
 
-1. **Lock `settings.yaml` (In Progress):** Finish running `scripts/run_all.py` + voice audition in your benchmark thread and copy `scripts/results/settings.recommended.yaml` → `agent/settings.yaml`.
-2. **Core Engine & Unit Tests (`agent/rules.py`, `guard.py`, `scenarios/*.yaml`):** Implement the pure-Python state machine, scenario limit formulas, number/Devanagari guards, and pass `tests/test_rules.py` + `tests/test_guard.py` offline.
-3. **Storage, Telemetry & Debrief (`agent/store.py`, `telemetry.py`, `debrief.py`):** Implement atomic JSON session writer + private `:8081` public reader, non-blocking PostHog emitter, and Opus moment picker + deterministic validator + Sarvam transliteration + 20s fallback.
-4. **LiveKit Voice Agent (`agent/main.py`, `judge.py`, `thought.py`, `timers.py`):** Wire `STTRealtime` + `on_user_turn_completed` + `tts_node` guard + silence timers + RPC handlers. Verify locally via `python -m agent.main console` and `dev`.
-5. **Next.js Frontend (`web/`):** Build `output: "standalone"` config + `/ingest` PostHog proxy, `/api/token` + `/api/debrief/[sessionId]`, `useCallSession`, `useNavStack`, and translate the artboards & SVG expressions from the [live wireframes canvas](https://claude.ai/artifact/XaX8URwsLZMRffgozPwGbd#page-dcb81aee8d83) into React components.
-6. **Deploy on Fly.io (`bom`) & Smoke Test:** `fly launch` both `web/` (1 machine, 256–512MB) and `agent/` (1 machine, 512MB + 1GB `/data` volume) in Mumbai `bom` pointing at LiveKit Cloud `ap-south`, verify instant (`<1s`) call pickup, 3s/4s/8s silence timers, mobile Safari/Chrome Chat toggle, and JSON + PostHog logs.
+1. **Close Pre-Build Blockers & Lock `settings.yaml`:** Run `02_judge_eval.py --mode win-conditions` (5 scenario win flags), run `04b_livekit_voice_probe.py console` (verify `livekit-plugins-openai` + `gpt-6.2-sol` + `350ms` VAD feel), confirm `fly platform regions`, re-run `scripts/06_decide.py`, and copy `scripts/results/settings.recommended.yaml` → `agent/settings.yaml`.
+2. **Core Engine & Unit Tests (`agent/rules.py`, `guard.py`, `scenarios/*.yaml`):** Implement the pure-Python state machine (including `conflict_rules`, `real_distress`, `off_topic`, `build_wait_faces`), scenario limit formulas, number/clock-time/Devanagari guards, and pass `tests/test_rules.py` + `tests/test_guard.py` offline.
+3. **Storage, Telemetry & Debrief (`agent/store.py`, `telemetry.py`, `debrief.py`):** Implement atomic JSON session writer + private `:8082` public reader (started once in supervisor process), non-blocking PostHog emitter, and GPT-6.3 Astra moment picker + deterministic validator + Sarvam transliteration safety net + 20s fallback.
+4. **LiveKit Voice Agent (`agent/main.py`, `judge.py`, `thought.py`, `timers.py`):** Wire `STTRealtime` (`350ms` VAD) + `on_user_turn_completed` + `tts_node` guard + silence timers + RPC handlers. Verify locally via `python -m agent.main console` and `dev`.
+5. **Next.js Frontend (`web/`):** Build `output: "standalone"` config + `/ingest` PostHog proxy, `/api/token` + `/api/debrief/[sessionId]`, `useCallSession`, `useNavStack`, and translate all 27 artboards & 3×6 SVG expressions from the [live Callback wireframes](https://claude.ai/artifact/XaX8URwsLZMRffgozPwGbd#page-dcb81aee8d83) into React components (with still fallbacks until Trick MP4 clips drop in).
+6. **Deploy on Fly.io (`sin`) & Smoke Test:** `fly launch` both `web/` (1 machine, 256–512MB) and `agent/` (1 machine, 512MB + 1GB `/data` volume) in Singapore `sin` pointing at LiveKit Cloud `ap-south`, verify instant (`<1s`) call pickup, `:8081` LiveKit health vs `:8082` debrief fallback, 3s/4s/8s silence timers, mobile Safari/Chrome Chat toggle, and JSON + PostHog logs.
