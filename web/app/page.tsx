@@ -28,6 +28,7 @@ const EMPTY_READ_CHATS: Record<ScenarioId, boolean> = {
 export default function CallbackApp() {
   const [character, setCharacter] = useState<CharacterId | null>(null);
   const [readChats, setReadChats] = useState<Record<ScenarioId, boolean>>(EMPTY_READ_CHATS);
+  const [lastCallDurations, setLastCallDurations] = useState<Partial<Record<ScenarioId, number>>>({});
   const [showEndModal, setShowEndModal] = useState(false);
   const [debriefScrollY, setDebriefScrollY] = useState(0);
 
@@ -60,6 +61,7 @@ export default function CallbackApp() {
   handleCallEndedRef.current = (res: CallResultPayload) => {
     setShowEndModal(false);
     const sid = navRef.current.scenarioId;
+    setLastCallDurations((prev) => ({ ...prev, [sid]: res.durationSec }));
     const nextScreen = res.debriefEligible ? "RESULT" : "RESULT_SHORT";
     // Brief pause when hanging up while player is looking at CHAT_IN_CALL so "{Name} hung up" flashes
     if (navRef.current.screen === "CHAT_IN_CALL" && res.outcome === "they_hung_up") {
@@ -91,6 +93,7 @@ export default function CallbackApp() {
       }
       if (changed) {
         setReadChats(EMPTY_READ_CHATS);
+        setLastCallDurations({});
       }
       trackEvent("character_selected", { character: chosen, is_switch: isSwitch });
       navigate({ screen: "HOME", scenarioId: nav.scenarioId });
@@ -195,6 +198,7 @@ export default function CallbackApp() {
             scenarioId={nav.scenarioId}
             inCall={nav.screen === "CHAT_IN_CALL"}
             elapsedSec={call.elapsedSec}
+            lastCallDurationSec={lastCallDurations[nav.scenarioId] ?? null}
             hangupBanner={call.hangupBanner}
             onBack={() => navigate({ screen: "HOME", scenarioId: nav.scenarioId })}
             onStartCall={() => handleStartCall(nav.scenarioId)}

@@ -426,38 +426,157 @@ def process_turn(
     )
 
 
+VALID_WAIT_FACES = frozenset({"hurt", "surprised", "won_over", "pleased", "unmoved"})
+
+
+def parse_tool_deal_value(scenario_id: str, raw_offer: str) -> Optional[Any]:
+    """Normalize a deal/offer string returned by an LLM tool call into a typed value."""
+    text = (raw_offer or "").strip()
+    if not text:
+        return None
+    lower = text.lower()
+
+    if scenario_id == "raise":
+        amts = extract_amounts(text, scenario_unit="percent")
+        pcts = [int(round(float(a["value"]))) for a in amts if a.get("kind") == "percent"]
+        if pcts:
+            return pcts[-1]
+        # Bare number fallback (e.g. "12" or "20")
+        digits = "".join(ch for ch in text if ch.isdigit())
+        if digits:
+            return int(digits)
+        return None
+
+    if scenario_id == "deposit":
+        amts = extract_amounts(text, scenario_unit="rupees")
+        rupees = [int(a["value"]) for a in amts if a.get("kind") == "rupees"]
+        if rupees:
+            return rupees[-1]
+        digits = "".join(ch for ch in text if ch.isdigit())
+        if digits:
+            return int(digits)
+        return None
+
+    if scenario_id == "papa":
+        if any(k in lower for k in ("one_year", "one year", "1 year", "ek saal", "a year")):
+            return "one_year"
+        if any(k in lower for k in ("weekends", "think", "sochta", "part_time", "part time")):
+            return "weekends_or_think"
+        if any(k in lower for k in ("keep_job", "keep job", "naukri", "stay")):
+            return "keep_job"
+        return None
+
+    return None
+
+
+def validate_tool_offer_or_deal(
+    session: CallSession,
+    scenario: ScenarioConfig,
+    settings: Settings,
+    raw_offer: str,
+) -> tuple[bool, Optional[Any], str]:
+    """
+    Variant B (`llm_tools`) lightweight Python guardrails:
+      - Guardrail #2 (Anti-Sycophancy): Blocks top win deal before `min_substantive_turns_for_top_deal`.
+      - Guardrail #3 (Hard Deal Bounds): Enforces strict numeric/stage ranges per scenario.
+    Returns `(allowed, normalized_value, message)`.
+    """
+    val = parse_tool_deal_value(scenario.id, raw_offer)
+    if val is None:
+        return False, None, f"Unrecognized offer value {raw_offer!r} for scenario {scenario.id}."
+
+    min_turns = settings.engine.min_substantive_turns_for_top_deal
+
+    if scenario.id == "raise":
+        iv = int(val)
+        if iv < 5 or iv > 20:
+            return False, None, "Out of bounds: raise percentage must be between 5% and 20%."
+        if iv >= 20 and session.substantive_turns < min_turns:
+            return (
+                False,
+                None,
+                "Too early in the call to agree to 20%. Push back naturally and ask for concrete proof or leadership talking points first.",
+            )
+        return True, iv, "ok"
+
+    if scenario.id == "deposit":
+        iv = int(val)
+        if iv < 120000 or iv > 175000:
+            return (
+                False,
+                None,
+                "Out of bounds: deposit refund must be between ₹1,20,000 and ₹1,75,000 (₹35,000 painting stays in agreement).",
+            )
+        if iv >= 175000 and session.substantive_turns < min_turns:
+            return (
+                False,
+                None,
+                "Too early in the call to waive all repairs and return ₹1,75,000. Push back naturally until they challenge the breakdown and earn your trust.",
+            )
+        return True, iv, "ok"
+
+    if scenario.id == "papa":
+        if val not in ("keep_job", "weekends_or_think", "one_year"):
+            return False, None, "Out of bounds: valid Papa outcomes are keep_job, weekends_or_think, or one_year."
+        if val == "one_year" and session.substantive_turns < min_turns:
+            return (
+                False,
+                None,
+                "Too early in the call to agree to a full year. Stay protective and push back until they genuinely acknowledge your worry.",
+            )
+        return True, val, "ok"
+
+    return False, None, "Unsupported scenario"
+
+
 def build_wait_faces(turns: List[TurnRecord]) -> List[str]:
     """
     Build up to 3 face expression slugs in chronological order for WaitReact (#artboard-6f80a9f9f307).
-    Strict priority per turn: hurt -> surprised -> won_over -> pleased.
-    Returns ["unmoved"] if no turns changed trust or patience.
+    - In `rules_judge` mode: selects top 3 turns by |delta_trust| + |delta_patience| with priority hurt -> surprised -> won_over -> pleased.
+    - In `llm_tools` mode (when deltas are 0): reads background `thought_raw['mood']` from up to 3 impactful turns.
+    Returns ["unmoved"] if nothing changed the character.
     """
     changed = [t for t in turns if (abs(t.delta_trust) + abs(t.delta_patience)) > 0]
-    if not changed:
+    if changed:
+        def _impact_key(t: TurnRecord) -> tuple[int, int, int]:
+            mag = abs(t.delta_trust) + abs(t.delta_patience)
+            has_story_or_proof = int(
+                any(f in t.judge_flags for f in ("ask_about_clue", "give_strong_proof", "answer_for_boss"))
+            )
+            return (mag, has_story_or_proof, -t.turn_index)
+
+        top3 = sorted(changed, key=_impact_key, reverse=True)[:3]
+        top3_chrono = sorted(top3, key=lambda t: t.turn_index)
+
+        faces: List[str] = []
+        for t in top3_chrono:
+            flag_set = set(t.judge_flags)
+            if t.delta_trust < 0 or t.delta_patience < 0:
+                faces.append("hurt")
+            elif flag_set & SURPRISED_FLAGS:
+                faces.append("surprised")
+            elif t.delta_trust >= 8 or (flag_set & WON_OVER_FLAGS):
+                faces.append("won_over")
+            else:
+                faces.append("pleased")
+        return faces
+
+    # Fallback for `llm_tools` mode: derive up to 3 faces from background thought mood tags
+    mood_turns: List[tuple[int, str, int]] = []
+    for t in turns:
+        tr = t.thought_raw if isinstance(t.thought_raw, dict) else {}
+        mood = str(tr.get("mood", "")).strip().lower()
+        impact = str(tr.get("impact", "neutral")).strip().lower()
+        if mood in VALID_WAIT_FACES and mood != "unmoved":
+            weight = 2 if impact in ("worked", "hurt", "missed_clue") else 1
+            mood_turns.append((t.turn_index, mood, weight))
+
+    if not mood_turns:
         return ["unmoved"]
 
-    def _impact_key(t: TurnRecord) -> tuple[int, int, int]:
-        mag = abs(t.delta_trust) + abs(t.delta_patience)
-        has_story_or_proof = int(
-            any(f in t.judge_flags for f in ("ask_about_clue", "give_strong_proof", "answer_for_boss"))
-        )
-        return (mag, has_story_or_proof, -t.turn_index)
-
-    top3 = sorted(changed, key=_impact_key, reverse=True)[:3]
-    top3_chrono = sorted(top3, key=lambda t: t.turn_index)
-
-    faces: List[str] = []
-    for t in top3_chrono:
-        flag_set = set(t.judge_flags)
-        if t.delta_trust < 0 or t.delta_patience < 0:
-            faces.append("hurt")
-        elif flag_set & SURPRISED_FLAGS:
-            faces.append("surprised")
-        elif t.delta_trust >= 8 or (flag_set & WON_OVER_FLAGS):
-            faces.append("won_over")
-        else:
-            faces.append("pleased")
-    return faces
+    top_moods = sorted(mood_turns, key=lambda x: (x[2], -x[0]), reverse=True)[:3]
+    top_moods.sort(key=lambda x: x[0])
+    return [m for _, m, _ in top_moods]
 
 
 def resolve_call_result(
@@ -479,19 +598,19 @@ def resolve_call_result(
     color = "red"
     headline = f"{npc} didn't budge."
 
-    if reason in ("abusive", "patience_zero") or session.outcome == "they_hung_up":
+    if reason in ("abusive", "patience_zero", "character_hung_up", "no_response") or session.outcome == "they_hung_up":
         outcome = "they_hung_up"
         color = "red"
-        headline = f"{npc} hung up."
+        headline = "Meera ended the call." if session.scenario_id == "raise" else f"{npc} hung up."
     elif reason == "time_up":
         if session.scenario_id == "papa" and session.reached_sochta_hoon:
             outcome = "partial"
             color = "amber"
-            headline = "Papa said he'll think about it."
+            headline = "Papa will think about it."
         else:
             outcome = "time_up"
             color = "red"
-            headline = f"{npc} had to go."
+            headline = "Meera had to run." if session.scenario_id == "raise" else f"{npc} had to go."
     elif reason == "disconnected":
         outcome = "disconnected"
         color = "red"
@@ -504,27 +623,27 @@ def resolve_call_result(
             elif 6 <= val <= 19:
                 outcome, color, headline = "partial", "amber", f"You got {val}%."
             else:
-                outcome, color, headline = "no_deal", "red", "You settled for 5%."
+                outcome, color, headline = "no_deal", "red", "You took the standard 5%."
         elif session.scenario_id == "papa":
             if deal == "one_year":
                 outcome, color, headline = "strong", "green", "Papa gave you a year."
             elif deal == "weekends_or_think":
-                outcome, color, headline = "partial", "amber", "Papa said he'll think about it."
+                outcome, color, headline = "partial", "amber", "Papa will think about it."
             else:
-                outcome, color, headline = "no_deal", "red", "You agreed to keep your job."
+                outcome, color, headline = "no_deal", "red", "You’re keeping the job."
         elif session.scenario_id == "deposit":
             val = int(deal)
             if val >= 175000:
-                outcome, color, headline = "strong", "green", "You're getting ₹1,75,000 back."
+                outcome, color, headline = "strong", "green", "You got ₹1,75,000 back."
             elif 145000 <= val <= 174999:
-                outcome, color, headline = "partial", "amber", f"You're getting {format_inr(val)} back."
+                outcome, color, headline = "partial", "amber", f"You got {format_inr(val)} back."
             else:
-                outcome, color, headline = "no_deal", "red", f"You're getting {format_inr(val)} back."
+                outcome, color, headline = "no_deal", "red", f"You got {format_inr(val)} back."
     else:
         # Player hung up before closing a deal
         outcome = "player_ended"
         color = "red"
-        headline = "You ended the call."
+        headline = "You hung up."
 
     session.outcome = outcome
     session.end_reason = reason
@@ -555,10 +674,9 @@ def build_private_note(session: CallSession, scenario: ScenarioConfig) -> str:
     ]
 
     if session.secret_state == "HIDDEN":
-        lines.append(f'Clue ("{scenario.clue_line}"): not mentioned yet.')
+        if len(session.turns) >= 3:
+            lines.append(f'Clue ("{scenario.clue_line}"): available if caller pushes respectfully.')
         lines.append("Secret: LOCKED (do not reveal your hidden backstory).")
-        if len(session.turns) >= 2:
-            lines.append("Naturally drop your clue line in passing this turn.")
     elif session.secret_state == "CLUE_DROPPED":
         lines.append(f'Clue ("{scenario.clue_line}"): already mentioned.')
         lines.append(

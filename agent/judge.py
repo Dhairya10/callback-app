@@ -19,6 +19,8 @@ logger = logging.getLogger("callback.judge")
 class JudgeEvaluation:
     flags: Dict[str, bool] = field(default_factory=dict)
     probabilities: Dict[str, float] = field(default_factory=dict)
+    suppressed: List[Dict[str, str]] = field(default_factory=list)
+    input_text: str = ""
     latency_ms: int = 0
     timed_out: bool = False
     error: Optional[str] = None
@@ -97,17 +99,32 @@ class GeminiJudge:
                 timeout=self.settings.judge.timeout_seconds,
             )
             latency_ms = int(round((time.perf_counter() - t0) * 1000))
+            raw_flags = {
+                qid: float(prob) >= float(self.settings.judge.thresholds.get(qid, 0.50))
+                for qid, prob in probs.items()
+            }
             flags = binarize_and_resolve_flags(
                 probs,
                 self.settings.judge.thresholds,
                 self.settings.judge.conflict_rules,
             )
-            return JudgeEvaluation(flags=flags, probabilities=probs, latency_ms=latency_ms)
+            suppressed = [
+                {"if_true": r.if_true, "suppress": r.suppress}
+                for r in self.settings.judge.conflict_rules
+                if raw_flags.get(r.if_true, False) and raw_flags.get(r.suppress, False) and not flags.get(r.suppress, False)
+            ]
+            return JudgeEvaluation(
+                flags=flags,
+                probabilities=probs,
+                suppressed=suppressed,
+                input_text=text_input,
+                latency_ms=latency_ms,
+            )
         except asyncio.TimeoutError:
             latency_ms = int(round((time.perf_counter() - t0) * 1000))
             logger.warning("Judge timed out after %dms (limit=%.2fs)", latency_ms, self.settings.judge.timeout_seconds)
-            return JudgeEvaluation(latency_ms=latency_ms, timed_out=True, error="timeout")
+            return JudgeEvaluation(input_text=text_input, latency_ms=latency_ms, timed_out=True, error="timeout")
         except Exception as exc:
             latency_ms = int(round((time.perf_counter() - t0) * 1000))
             logger.warning("Judge error after %dms: %s", latency_ms, exc)
-            return JudgeEvaluation(latency_ms=latency_ms, error=str(exc))
+            return JudgeEvaluation(input_text=text_input, latency_ms=latency_ms, error=str(exc))

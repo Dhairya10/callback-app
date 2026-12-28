@@ -1,4 +1,11 @@
-# Auto-generated from scripts/results/settings.recommended.yaml (locked Tier-1 benchmark decisions)
+# Auto-generated from scripts/results/settings.recommended.yaml + post-test engine tuning
+engine:
+  # Switch between:
+  #   "llm_tools"   — LLM + Function Tools + lightweight Python guardrails (no judge call, faster & more natural)
+  #   "rules_judge" — Deterministic 20-flag Gemini Decision 2 judge + rules.py point engine
+  mode: llm_tools
+  min_substantive_turns_for_top_deal: 3
+  min_turns_before_clue: 3
 call:
   max_seconds: 600
   warn_at_seconds_left: 120

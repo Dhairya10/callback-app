@@ -557,18 +557,36 @@ button:disabled {
   margin-top: 2px;
 }
 
-/* Tricks Screen */
+/* Tricks Screen (matches ToolLabel/ToolAsk/ToolNumbers/ToolSilence & TrickFromDebrief artboards) */
 .tricks-screen {
-  flex: 1;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  padding: 16px 20px 28px;
+  background: var(--bg-canvas);
 }
 
 .tricks-topbar {
+  height: 56px;
+  padding: 0 4px;
   display: flex;
   align-items: center;
-  height: 44px;
+  flex: none;
+}
+
+.tricks-back-btn {
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-primary);
+}
+
+.tricks-title-wrap {
+  padding: 0 20px;
+  flex: none;
 }
 
 .tricks-title {
@@ -577,146 +595,124 @@ button:disabled {
   line-height: 1.02;
   letter-spacing: -0.02em;
   font-weight: 400;
-  margin: 8px 0 18px;
 }
 
-.tricks-progress {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
-  margin-bottom: 18px;
+.tricks-stage {
+  position: relative;
+  margin-top: 24px;
+  flex: 1;
+  min-height: 0;
 }
 
-.tricks-progress-seg {
-  height: 4px;
-  background: #2a2a28;
-  border: none;
-  padding: 0;
+.tricks-stage-single {
+  margin-top: 4px;
+}
+
+.trick-peek {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 310px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-card-muted);
+  opacity: 0.6;
   cursor: pointer;
 }
 
-.tricks-progress-seg-active {
-  background: var(--accent-blue-pill);
+.trick-peek-left {
+  left: -296px;
+}
+
+.trick-peek-right {
+  right: -296px;
 }
 
 .trick-card {
-  flex: 1;
+  position: absolute;
+  top: 0;
+  bottom: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg-card);
   border: 1px solid var(--border-card);
+  overflow: hidden;
+}
+
+.trick-card-carousel {
+  left: 40px;
+  right: 40px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+}
+
+.trick-card-single {
+  left: 20px;
+  right: 20px;
 }
 
 .trick-media-box {
   position: relative;
-  width: 100%;
-  aspect-ratio: 4 / 3;
+  flex: 1;
+  min-height: 0;
   background: var(--bg-video);
-  border-bottom: 1px solid var(--border-card-muted);
   overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 16px;
 }
 
-.trick-video {
+.trick-media-layer {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
-}
-
-.trick-mute-btn {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 3;
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
-  background: rgba(10, 10, 10, 0.72);
-  color: var(--text-primary);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.trick-poster-tag {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--accent-blue);
-}
-
-.trick-poster-lines {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: auto 0;
-}
-
-.trick-poster-line {
-  font-size: 14px;
-  line-height: 20px;
-  color: var(--text-primary);
-}
-
-.trick-poster-speaker {
-  color: var(--text-muted);
-  font-weight: 600;
-  margin-right: 6px;
-}
-
-.trick-poster-hint {
-  font-size: 12px;
-  line-height: 17px;
-  color: var(--accent-blue);
+  display: block;
 }
 
 .trick-card-body {
-  padding: 20px 20px 22px;
+  padding: 18px 18px 22px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  flex: 1;
+  gap: 8px;
+  flex: none;
 }
 
 .trick-card-h2 {
   font-family: var(--font-serif), Georgia, serif;
   font-size: 36px;
   line-height: 1;
-  letter-spacing: -0.02em;
   font-weight: 400;
 }
 
 .trick-card-desc {
-  font-size: 17px;
-  line-height: 24px;
+  font-size: 16px;
+  line-height: 23px;
   color: var(--text-secondary);
 }
 
-.trick-nav-row {
+.tricks-dots {
+  padding: 18px 20px 0;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 14px;
-  gap: 12px;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
 }
 
-.trick-step-btn {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--accent-blue);
-  padding: 8px 4px;
+.tricks-dot {
+  width: 8px;
+  height: 8px;
+  background: var(--border-card);
+  border: none;
+  padding: 0;
+  border-radius: 0;
+  transition: width 160ms ease, background-color 160ms ease;
+}
+
+.tricks-dot-active {
+  width: 22px;
+  background: var(--accent-blue-pill);
 }
 
 .trick-footer {
-  margin-top: 18px;
+  padding: 16px 20px 20px;
+  flex: none;
 }
 
 /* Chat & In-Call Top Bar */
@@ -1191,8 +1187,8 @@ button:disabled {
 
 .debrief-h1 {
   font-family: var(--font-serif), Georgia, serif;
-  font-size: 34px;
-  line-height: 1.05;
+  font-size: 26px;
+  line-height: 1.12;
   letter-spacing: -0.02em;
   font-weight: 400;
   color: var(--text-primary);
@@ -1201,32 +1197,32 @@ button:disabled {
 .debrief-sheet {
   flex: 1;
   background: var(--bg-canvas);
-  padding: 28px 20px 36px;
+  padding: 24px 20px 34px;
   display: flex;
   flex-direction: column;
-  gap: 34px;
+  gap: 26px;
   animation: sheetRise 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .debrief-section-label {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-subtle);
-  margin-bottom: -14px;
+  margin-bottom: -12px;
 }
 
 .moment-block {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
 }
 
 .moment-quote {
   font-family: var(--font-serif), Georgia, serif;
-  font-size: 25px;
-  line-height: 33px;
+  font-size: 19px;
+  line-height: 26px;
   font-weight: 400;
   color: var(--text-primary);
 }
@@ -1240,60 +1236,61 @@ button:disabled {
   text-decoration: underline;
   text-decoration-color: var(--mark-red);
   text-decoration-thickness: 2px;
-  text-underline-offset: 5px;
+  text-underline-offset: 4px;
 }
 
 .quote-mark-amber {
   text-decoration: underline;
   text-decoration-color: var(--mark-amber);
   text-decoration-thickness: 2px;
-  text-underline-offset: 5px;
+  text-underline-offset: 4px;
 }
 
 .thought-chain {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .thought-step-1 {
   font-family: var(--font-serif), Georgia, serif;
   font-style: italic;
-  font-size: 18px;
-  line-height: 25px;
-  color: var(--text-muted);
+  font-size: 15.5px;
+  line-height: 22px;
+  color: #9e9e99;
 }
 
 .thought-step-2 {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding-left: 18px;
+  gap: 8px;
+  padding-left: 16px;
   font-family: var(--font-serif), Georgia, serif;
   font-style: italic;
-  font-size: 21px;
-  line-height: 28px;
+  font-size: 15.5px;
+  line-height: 22px;
   color: var(--text-step2);
 }
 
 .thought-step-3 {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding-left: 46px;
+  gap: 8px;
+  padding-left: 32px;
   font-family: var(--font-serif), Georgia, serif;
   font-style: italic;
-  font-size: 26px;
-  line-height: 33px;
+  font-size: 15.5px;
+  line-height: 22px;
+  font-weight: 500;
 }
 
 .debrief-quiet-empty {
   font-family: var(--font-serif), Georgia, serif;
   font-style: italic;
-  font-size: 24px;
-  line-height: 32px;
+  font-size: 18px;
+  line-height: 26px;
   color: var(--text-secondary);
-  padding: 18px 0;
+  padding: 14px 0;
 }
 
 .next-trick-card {

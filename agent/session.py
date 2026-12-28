@@ -61,6 +61,9 @@ class CallSession:
     scenario_id: str
     character: str
     distinct_id: str = ""
+    engine_mode: str = "llm_tools"
+    substantive_turns: int = 0
+    user_initiated_hindi: bool = False
     started_at: str = field(default_factory=utc_now_iso)
     ended_at: Optional[str] = None
     started_monotonic: Optional[float] = None
@@ -113,12 +116,14 @@ class CallSession:
         scenario: ScenarioConfig,
         character: str,
         distinct_id: str = "",
+        engine_mode: str = "llm_tools",
     ) -> "CallSession":
         return cls(
             session_id=session_id,
             scenario_id=scenario.id,
             character=character,
             distinct_id=distinct_id or session_id,
+            engine_mode=engine_mode,
             trust=scenario.start_trust,
             patience=scenario.start_patience,
             current_offer=scenario.opening_offer_value,

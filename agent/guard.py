@@ -63,13 +63,13 @@ AGREEMENT_CUES_RE = re.compile(
 )
 REFUSAL_OR_QUESTION_RE = re.compile(
     r"(\?|\b(?:can't|cannot|can not|won't|wouldn't|not possible|no way|impossible|out of the question|"
-    r"too high|too much|beyond|only|how can|just like that|not happening|don't|unable|maximum|at most)\b|"
-    r"(नहीं|कैसे|मुश्किल|नामुमकिन|कहाँ से|नहीं हो सकता|नहीं दे|सिर्फ))",
+    r"too high|too much|beyond|only|how can|just like that|not happening|don't|do not|never|unable|maximum|at most|mat|nahi|nahin)\b|"
+    r"(नहीं|मत|ना\s+करो|कैसे|मुश्किल|नामुमकिन|कहाँ से|नहीं हो सकता|नहीं दे|सिर्फ|क्यों))",
     re.IGNORECASE,
 )
 
 PAPA_ONE_YEAR_AGREE_RE = re.compile(
-    r"(\b(?:one year|1 year|ek saal|a year|quit your job|resign)\b|"
+    r"(\b(?:one year|1 year|ek saal|a year|quit your job|go ahead and resign|okay,?\s*resign|fine,?\s*resign)\b|"
     r"(एक साल|1 साल|नौकरी छोड़ दो|छोड़ दो नौकरी|resign कर दो|startup कर लो))",
     re.IGNORECASE,
 )
@@ -369,6 +369,7 @@ async def guard_and_maybe_rewrite(
     user_extracted_amounts: Iterable[Dict[str, Any]] = (),
     secret_open: bool = False,
     rewrite_fn: Optional[Callable[[str], Awaitable[str]]] = None,
+    on_blocked: Optional[Callable[[str, str, Optional[str], str], None]] = None,
 ) -> Tuple[str, bool]:
     """
     Validate an outbound NPC sentence. If invalid, run ONE fast rewrite via `rewrite_fn`,
@@ -412,9 +413,14 @@ async def guard_and_maybe_rewrite(
                     secret_open=secret_open,
                 )
                 if recheck.allowed:
+                    if on_blocked:
+                        on_blocked(sentence, verdict.reason or "blocked", verdict.bad_value, rewritten)
                     return rewritten, True
         except Exception:
             pass
 
     fallback_tpl = scenario.fixed_lines.get("safe_limit_fallback", "Right now {limit} is as far as I can go.")
-    return fallback_tpl.format(limit=limit_str), True
+    safe_fallback = fallback_tpl.format(limit=limit_str)
+    if on_blocked:
+        on_blocked(sentence, verdict.reason or "blocked", verdict.bad_value, safe_fallback)
+    return safe_fallback, True

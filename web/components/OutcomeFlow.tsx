@@ -32,6 +32,13 @@ const MARK_SR_LABELS: Record<MomentMark, string> = {
   amber: "Missed clue:",
 };
 
+function formatMinDurationPhrase(minSec: number): string {
+  const sec = Math.max(1, Math.round(minSec));
+  if (sec === 60) return "a minute";
+  if (sec % 60 === 0) return `${sec / 60} minutes`;
+  return `${sec} seconds`;
+}
+
 export function ResultScreen({
   scenarioId,
   result,
@@ -49,6 +56,7 @@ export function ResultScreen({
 }) {
   const sc = SCENARIOS[scenarioId];
   const bg = outcomeBackground(result.color);
+  const minPhrase = formatMinDurationPhrase(result.minDebriefSec || 60);
 
   return (
     <main className="outcome-screen" style={{ backgroundColor: bg }}>
@@ -60,7 +68,7 @@ export function ResultScreen({
         <h1 className="outcome-h1">{result.headline}</h1>
         {shortCall && (
           <p className="short-note">
-            Talk for a minute or more to see what {sc.npcName} was thinking.
+            Talk for {minPhrase} or more to see what {sc.npcName} was thinking.
           </p>
         )}
       </div>

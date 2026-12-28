@@ -1,10 +1,8 @@
-# Trick Video Clips (Optional Drop-In)
+# Trick Video Clips & Still Posters
 
-Drop the 4 looping 6–8 second MP4 clips here using these exact filenames:
+Silent looping portrait (`1080×1680`, H.264) clips + matching first-frame `.jpg` posters served by `TricksScreen`:
 
-- `trick-label.mp4`
-- `trick-ask_how_what.mp4`
-- `trick-exact_numbers.mp4`
-- `trick-hold_silence.mp4`
-
-Until an MP4 file is present, `TricksScreen` automatically falls back to the styled dialogue card for that trick without errors.
+- `1-label.mp4` + `1-label.jpg` (8.5s)
+- `2-ask-how-or-what.mp4` + `2-ask-how-or-what.jpg` (8.9s)
+- `3-use-exact-numbers.mp4` + `3-use-exact-numbers.jpg` (9.5s)
+- `4-hold-the-silence.mp4` + `4-hold-the-silence.jpg` (10.0s)

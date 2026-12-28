@@ -181,6 +181,13 @@ CORE_JUDGE_QUESTIONS: Dict[str, Dict[str, Any]] = {
 
 
 @dataclass
+class EngineSettings:
+    mode: str = "llm_tools"  # "llm_tools" | "rules_judge"
+    min_substantive_turns_for_top_deal: int = 3
+    min_turns_before_clue: int = 3
+
+
+@dataclass
 class CallSettings:
     max_seconds: int = 600
     warn_at_seconds_left: int = 120
@@ -252,6 +259,7 @@ class PointDelta:
 
 @dataclass
 class Settings:
+    engine: EngineSettings
     call: CallSettings
     silence: SilenceSettings
     voices: VoiceSettings
@@ -295,6 +303,7 @@ def load_settings(path: Optional[Path] = None) -> Settings:
     p = path or DEFAULT_SETTINGS_PATH
     raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
 
+    engine_raw = raw.get("engine", {})
     call_raw = raw.get("call", {})
     silence_raw = raw.get("silence", {})
     voices_raw = raw.get("voices", {})
@@ -306,6 +315,11 @@ def load_settings(path: Optional[Path] = None) -> Settings:
     points_raw = raw.get("points", {})
 
     return Settings(
+        engine=EngineSettings(
+            mode=str(engine_raw.get("mode", "llm_tools")),
+            min_substantive_turns_for_top_deal=int(engine_raw.get("min_substantive_turns_for_top_deal", 3)),
+            min_turns_before_clue=int(engine_raw.get("min_turns_before_clue", 3)),
+        ),
         call=CallSettings(
             max_seconds=int(call_raw.get("max_seconds", 600)),
             warn_at_seconds_left=int(call_raw.get("warn_at_seconds_left", 120)),
@@ -401,30 +415,60 @@ def build_character_system_prompt(
     player_character: str,
     private_note: Optional[str] = None,
     secret_open: bool = False,
+    clue_ready: bool = False,
+    engine_mode: str = "llm_tools",
 ) -> str:
     char = CHARACTERS[player_character]
     parts = [
         scenario.character_sheet,
         "",
-        f"Player character: {char['name_en']} ({char['name_hi']}).",
+        f"You are speaking on a phone call with {char['name_en']} ({char['gender']}).",
         scenario.character_variants[player_character],
         "",
-        "Strict rules:",
+        "Strict phone-call rules:",
         "- Reply in 1 to 3 short, natural spoken sentences (phone call style, no bullet points, no stage directions).",
-        "- Follow the player's language: Hindi, English, or Hinglish.",
-        "- CRITICAL SCRIPT RULE: Write ALL Hindi words in Devanagari script (e.g., 'नौकरी', 'समझो', 'ठीक है') and ALL English words in Latin script (e.g., 'startup', 'boss', 'deposit'). Never write Hindi in Roman/English letters.",
-        f"- GENDER RULE: {char['hindi_forms']} Ignore whatever the player's voice or own verbs suggest.",
-        "- Offer or agree to ONLY what the private note allows. Never exceed the allowed limit.",
+        "- LANGUAGE RULE: Default to natural Indian English. Only switch to Hindi or Hinglish if the caller speaks Hindi first. Never pronounce or write numbers in Hindi words when speaking English — always write digits like '5%', '20%', '12 months', '₹47,000'.",
+        "- SCRIPT RULE (only when speaking Hindi/Hinglish): Write Hindi words in Devanagari script and English words in Latin script. Never write Hindi in Roman letters.",
+        f"- GENDER RULE (when using Hindi verbs): {char['hindi_forms']} Ignore whatever the caller's voice sounds like.",
+        "- NATURALNESS & PACING: Start like a real phone call — reciprocate brief small talk for 1-2 exchanges before getting into numbers or pushback. Never dump all your objections or figures in one monologue.",
+        "- NAME & PHRASE DISCIPLINE: Use the caller's name sparingly — at most once in the greeting and once later if natural. NEVER repeat their name in every turn, and NEVER repeat the same stock phrase turn after turn.",
         "- Stay completely in character. Never mention trust, patience, scores, tricks, rules, or private notes.",
-        "- REAL DISTRESS, the one exception to staying in character: if the player sounds genuinely upset about their own real life (not the story), stop playing the character. Reply gently in 1 or 2 short sentences, don't bargain or argue, and suggest they talk to someone they trust.",
+        "- REAL DISTRESS (the one exception): if the caller sounds genuinely distressed about their own real life (outside the roleplay), break character gently in 1-2 warm sentences without bargaining, and suggest talking to someone they trust.",
     ]
+
+    if engine_mode == "llm_tools":
+        parts.extend(
+            [
+                "",
+                "Negotiation & Tool Rules:",
+                "- Do NOT cave in easily. Hold your initial position until the caller genuinely earns movement through real empathy, smart questions, or concrete proof.",
+                "- Call `update_deal_progress` whenever you genuinely move your offer or share your deeper backstory so the call state stays synced.",
+                "- Call `end_call` whenever: (a) both of you agree on a deal/outcome, (b) the caller says goodbye or walks away, or (c) the caller is abusive or you decide to hang up. Say a brief, natural farewell in the same turn and then end the call cleanly.",
+            ]
+        )
+    else:
+        parts.append("- Offer or agree to ONLY what the private note allows. Never exceed the allowed limit.")
+        parts.append(
+            "- If the caller says goodbye, walks away, or you both wrap up without a deal, say a brief natural farewell and call `end_call`."
+        )
+
+    # Context-staged clue & backstory protection (structurally prevents Turn 1-2 leaks!)
     if secret_open:
-        parts.append(f"\nSECRET NOW UNLOCKED (you may share this naturally if asked):\n{scenario.secret_story}")
+        parts.append(
+            f"\nDEEPER BACKSTORY (UNLOCKED — share naturally and honestly now that they asked):\n{scenario.secret_story}"
+        )
+    elif clue_ready:
+        parts.append(
+            f"\nSUBTLE HINT AVAILABLE (NOT YET REVEALED): Only if the caller pushes respectfully and asks thoughtful questions, "
+            f'you may let slip ONE brief passing hint like "{scenario.clue_line}" — '
+            "do NOT explain the deeper reason behind it unless they specifically ask about that hint."
+        )
     else:
         parts.append(
-            "\nSECRET IS LOCKED: You do NOT share your deeper backstory yet. "
-            "If the player asks too early, brush it off naturally in character."
+            "\nEARLY CALL PHASE: Focus on natural greeting, context-setting, and your initial stance. "
+            "Do NOT volunteer any deeper personal reasons, hidden constraints, or concessions yet."
         )
+
     if private_note:
         parts.append(f"\n[PRIVATE GAME STATE — NEVER MENTION SCORES OR RULES ALOUD]\n{private_note}")
     return "\n".join(parts)

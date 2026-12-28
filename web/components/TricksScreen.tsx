@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { TRICKS, TRICKS_BY_ID, type TrickId } from "@/lib/scenarios";
 import { trackEvent } from "@/lib/telemetry";
-import { BackChevronIcon, SpeakerIcon } from "./Icons";
+import { BackChevronIcon } from "./Icons";
 
 export function TricksScreen({
   mode,
@@ -15,129 +15,156 @@ export function TricksScreen({
   onDone: () => void;
 }) {
   const [index, setIndex] = useState(0);
-  const [muted, setMuted] = useState(false);
   const [videoFailed, setVideoFailed] = useState<Record<string, boolean>>({});
   const touchStartX = useRef<number | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
-  const trick = mode === "single" && singleTrickId ? TRICKS_BY_ID[singleTrickId] : TRICKS[index];
-  const showVideo = !videoFailed[trick.id];
+  const isSingle = mode === "single";
+  const trick = isSingle && singleTrickId ? TRICKS_BY_ID[singleTrickId] : TRICKS[index];
+  const hasPrev = !isSingle && index > 0;
+  const hasNext = !isSingle && index < TRICKS.length - 1;
+
+  const goPrev = useCallback(() => setIndex((i) => Math.max(0, i - 1)), []);
+  const goNext = useCallback(() => setIndex((i) => Math.min(TRICKS.length - 1, i + 1)), []);
 
   useEffect(() => {
     trackEvent("trick_card_viewed", {
       trick_id: trick.id,
-      source: mode === "single" ? "debrief" : "home",
+      source: isSingle ? "debrief" : "home",
     });
-  }, [mode, trick.id]);
+  }, [isSingle, trick.id]);
 
-  const goPrev = () => setIndex((i) => Math.max(0, i - 1));
-  const goNext = () => setIndex((i) => Math.min(TRICKS.length - 1, i + 1));
+  // Play only the active card's silent video, starting from the beginning on every swipe/switch
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    try {
+      v.currentTime = 0;
+      const playPromise = v.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(() => {
+          // If phone blocks autoplay, still poster <img> underneath stays visible
+        });
+      }
+    } catch {
+      // Ignore
+    }
+  }, [trick.id]);
+
+  // Keyboard arrow navigation in carousel mode for laptop users
+  useEffect(() => {
+    if (isSingle) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "ArrowLeft") goPrev();
+      if (e.key === "ArrowRight") goNext();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [goNext, goPrev, isSingle]);
 
   const onTouchStart = (e: React.TouchEvent) => {
-    if (mode !== "carousel") return;
+    if (isSingle) return;
     touchStartX.current = e.touches[0].clientX;
   };
 
   const onTouchEnd = (e: React.TouchEvent) => {
-    if (mode !== "carousel" || touchStartX.current === null) return;
+    if (isSingle || touchStartX.current === null) return;
     const dx = e.changedTouches[0].clientX - touchStartX.current;
     touchStartX.current = null;
-    if (dx < -45) goNext();
-    if (dx > 45) goPrev();
+    if (dx < -40) goNext();
+    if (dx > 40) goPrev();
   };
 
   return (
     <main className="tricks-screen" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
       <div className="tricks-topbar">
-        <button type="button" className="icon-btn" onClick={onDone} aria-label="Back">
+        <button
+          type="button"
+          className="tricks-back-btn"
+          onClick={onDone}
+          aria-label={isSingle ? "Back to your debrief" : "Back"}
+        >
           <BackChevronIcon />
         </button>
       </div>
 
-      {mode === "carousel" && <h1 className="tricks-title">Tricks</h1>}
+      {!isSingle && (
+        <div className="tricks-title-wrap">
+          <h1 className="tricks-title">Tricks</h1>
+        </div>
+      )}
 
-      {mode === "carousel" && (
-        <div className="tricks-progress" aria-label={`Trick ${index + 1} of ${TRICKS.length}`}>
+      <div className={`tricks-stage ${isSingle ? "tricks-stage-single" : ""}`}>
+        {hasPrev && (
+          <button
+            type="button"
+            className="trick-peek trick-peek-left"
+            onClick={goPrev}
+            aria-label="Previous trick"
+          />
+        )}
+        {hasNext && (
+          <button
+            type="button"
+            className="trick-peek trick-peek-right"
+            onClick={goNext}
+            aria-label="Next trick"
+          />
+        )}
+
+        <article className={`trick-card ${isSingle ? "trick-card-single" : "trick-card-carousel"}`}>
+          <div className="trick-media-box">
+            <img
+              src={trick.posterSrc}
+              alt=""
+              className="trick-media-layer"
+            />
+            {!videoFailed[trick.id] && (
+              <video
+                key={trick.videoSrc}
+                ref={videoRef}
+                className="trick-media-layer"
+                src={trick.videoSrc}
+                poster={trick.posterSrc}
+                autoPlay
+                muted
+                loop
+                playsInline
+                preload="auto"
+                aria-label={trick.videoAriaLabel}
+                onError={() => setVideoFailed((prev) => ({ ...prev, [trick.id]: true }))}
+              />
+            )}
+          </div>
+
+          <div className="trick-card-body">
+            {isSingle ? (
+              <h1 className="trick-card-h2">{trick.title}</h1>
+            ) : (
+              <h2 className="trick-card-h2">{trick.title}</h2>
+            )}
+            <p className="trick-card-desc">{trick.description}</p>
+          </div>
+        </article>
+      </div>
+
+      {!isSingle && (
+        <div
+          className="tricks-dots"
+          role="img"
+          aria-label={`Trick ${index + 1} of ${TRICKS.length}`}
+        >
           {TRICKS.map((t, i) => (
             <button
               key={t.id}
               type="button"
               aria-label={`Trick ${i + 1}: ${t.title}`}
-              className={`tricks-progress-seg ${i === index ? "tricks-progress-seg-active" : ""}`}
+              className={`tricks-dot ${i === index ? "tricks-dot-active" : ""}`}
               onClick={() => setIndex(i)}
             />
           ))}
         </div>
       )}
-
-      <article className="trick-card">
-        <div className="trick-media-box">
-          {showVideo ? (
-            <>
-              <video
-                key={trick.videoSrc}
-                className="trick-video"
-                src={trick.videoSrc}
-                autoPlay
-                loop
-                playsInline
-                muted={muted}
-                onError={() => setVideoFailed((prev) => ({ ...prev, [trick.id]: true }))}
-              />
-              <button
-                type="button"
-                className="trick-mute-btn"
-                aria-label={muted ? "Sound off. Tap to unmute" : "Sound on. Tap to mute"}
-                aria-pressed={!muted}
-                onClick={() => setMuted((m) => !m)}
-              >
-                <SpeakerIcon muted={muted} />
-              </button>
-            </>
-          ) : (
-            <>
-              <div className="trick-poster-tag">{trick.posterCaption}</div>
-              <div className="trick-poster-lines">
-                {trick.dialogue.map((row, idx) => (
-                  <p key={idx} className="trick-poster-line">
-                    <span className="trick-poster-speaker">{row.speaker}:</span>
-                    {row.line}
-                  </p>
-                ))}
-              </div>
-              <div className="trick-poster-hint">{trick.visualHint}</div>
-            </>
-          )}
-        </div>
-
-        <div className="trick-card-body">
-          <h2 className="trick-card-h2">{trick.title}</h2>
-          <p className="trick-card-desc">{trick.description}</p>
-
-          {mode === "carousel" && (
-            <div className="trick-nav-row">
-              <button
-                type="button"
-                className="trick-step-btn"
-                onClick={goPrev}
-                disabled={index === 0}
-              >
-                ← Prev
-              </button>
-              <span style={{ fontSize: 13, color: "#8F8F8A" }}>
-                {index + 1} / {TRICKS.length}
-              </span>
-              <button
-                type="button"
-                className="trick-step-btn"
-                onClick={goNext}
-                disabled={index === TRICKS.length - 1}
-              >
-                Next →
-              </button>
-            </div>
-          )}
-        </div>
-      </article>
 
       <div className="trick-footer">
         <button type="button" className="btn-primary" onClick={onDone}>

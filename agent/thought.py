@@ -17,12 +17,14 @@ logger = logging.getLogger("callback.thought")
 
 THOUGHT_SYSTEM_PROMPT = (
     "You write a character's silent private reaction right after hearing one player line on a phone call.\n"
-    "Output STRICT JSON with exactly 3 short keys:\n"
-    '{"heard": "...", "means": "...", "decided": "..."}\n'
+    "Output STRICT JSON with exactly 5 keys:\n"
+    '{"heard": "...", "means": "...", "decided": "...", "mood": "pleased|won_over|surprised|hurt|unmoved", "impact": "worked|hurt|missed_clue|neutral"}\n'
     "Rules:\n"
-    "- Each field is 1 punchy sentence (3 to 12 words), written in first person in English letters ONLY "
-    "(Romanized Hindi is fine for Papa; NEVER Devanagari).\n"
+    "- heard, means, decided: each is 1 punchy sentence (3 to 12 words), written in first person in English letters ONLY "
+    "(NEVER Devanagari; match the language the character spoke — Indian English by default, Romanized Hindi only if they spoke Hindi).\n"
     "- Follow the chain: what they heard -> what it means to them -> what they decide.\n"
+    "- mood: 'hurt' if pushed/dismissed/threatened; 'surprised' if asked a sharp open question or probed a hint; 'won_over' if strong proof/empathy landed deeply; 'pleased' if positive rapport; 'unmoved' if neutral/small talk.\n"
+    "- impact: 'worked' if the line helped the caller, 'hurt' if it pushed the character back, 'missed_clue' if the character had just dropped a hint and the caller walked past it, 'neutral' for small talk/greetings/goodbyes.\n"
     "- Never mention trust, patience, scores, rules, or tricks.\n"
     "- Never reveal an unopened secret."
 )
@@ -160,11 +162,19 @@ class ThoughtAndTranslitService:
             heard = str(parsed.get("heard", "")).strip()
             means = str(parsed.get("means", "")).strip()
             decided = str(parsed.get("decided", "")).strip()
+            mood = str(parsed.get("mood", "unmoved")).strip().lower()
+            if mood not in ("hurt", "surprised", "won_over", "pleased", "unmoved"):
+                mood = "unmoved"
+            impact = str(parsed.get("impact", "neutral")).strip().lower()
+            if impact not in ("worked", "hurt", "missed_clue", "neutral"):
+                impact = "neutral"
             if heard and means and decided:
                 thought = {
                     "heard": await self.transliterate_to_roman(heard),
                     "means": await self.transliterate_to_roman(means),
                     "decided": await self.transliterate_to_roman(decided),
+                    "mood": mood,
+                    "impact": impact,
                 }
                 turn.thought_raw = thought
                 return thought

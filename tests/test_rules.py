@@ -123,7 +123,7 @@ def test_papa_secret_gate_and_time_up_partial(settings):
     res = resolve_call_result(session, sc, duration_seconds=600, min_debrief_seconds=60, end_reason="time_up")
     assert res["outcome"] == "partial"
     assert res["color"] == "amber"
-    assert res["headline"] == "Papa said he'll think about it."
+    assert res["headline"] == "Papa will think about it."
 
 
 def test_deposit_line_item_deductions_to_175k(settings):

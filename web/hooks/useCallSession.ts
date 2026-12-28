@@ -81,6 +81,7 @@ export function useCallSession(options: {
 
   const roomRef = useRef<Room | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const ringtoneElRef = useRef<HTMLAudioElement | null>(null);
   const timerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAtMsRef = useRef<number | null>(null);
   const callTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -127,7 +128,38 @@ export function useCallSession(options: {
     }
   }, []);
 
+  const stopRingtone = useCallback(() => {
+    const el = ringtoneElRef.current;
+    ringtoneElRef.current = null;
+    if (el) {
+      try {
+        el.pause();
+        el.currentTime = 0;
+        el.src = "";
+      } catch {
+        // Ignore
+      }
+    }
+  }, []);
+
+  const startRingtone = useCallback(() => {
+    stopRingtone();
+    if (typeof window === "undefined") return;
+    try {
+      const audio = new Audio("/audio/ringtone.mp3");
+      audio.loop = true;
+      audio.volume = 0.65;
+      ringtoneElRef.current = audio;
+      void audio.play().catch(() => {
+        // Ignore autoplay rejection if browser restricts audio
+      });
+    } catch {
+      // Ignore
+    }
+  }, [stopRingtone]);
+
   const disconnectRoom = useCallback(async () => {
+    stopRingtone();
     const room = roomRef.current;
     roomRef.current = null;
     if (audioElRef.current) {
@@ -305,9 +337,10 @@ export function useCallSession(options: {
         return;
       }
 
-      // Step 2: Fetch LiveKit token from /api/token
+      // Step 2: Fetch LiveKit token from /api/token (start calling ringtone immediately)
       setStatus("calling");
       setStatusText("Calling…");
+      startRingtone();
 
       let tokenResp: { sessionId: string; livekitUrl: string; token: string };
       try {
@@ -322,12 +355,14 @@ export function useCallSession(options: {
         });
         const data = await res.json();
         if (!res.ok) {
+          stopRingtone();
           setStatus("error");
           setStatusText(data.error || "Could not start the call. Please try again.");
           return;
         }
         tokenResp = data;
       } catch {
+        stopRingtone();
         setStatus("error");
         setStatusText("Could not connect. Check your internet and try again.");
         return;
@@ -346,6 +381,7 @@ export function useCallSession(options: {
 
       room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
         if (track.kind === Track.Kind.Audio) {
+          stopRingtone();
           const el = track.attach();
           el.autoplay = true;
           el.setAttribute("playsinline", "true");
@@ -394,6 +430,7 @@ export function useCallSession(options: {
 
       // Register RPC methods from agent
       room.localParticipant.registerRpcMethod("call_started", async (data: RpcInvocationData) => {
+        stopRingtone();
         try {
           const parsed = JSON.parse(data.payload || "{}");
           const serverStart = typeof parsed.startedAtMs === "number" ? parsed.startedAtMs : Date.now();
@@ -435,6 +472,7 @@ export function useCallSession(options: {
       });
 
       room.localParticipant.registerRpcMethod("call_ended", async (data: RpcInvocationData) => {
+        stopRingtone();
         try {
           const p = JSON.parse(data.payload || "{}");
           const resPayload: CallResultPayload = {
@@ -501,7 +539,7 @@ export function useCallSession(options: {
         }
       }, 35_000);
     },
-    [clearAllTimers, disconnectRoom, elapsedSec, handleCallEndedPayload, startHttpFallbackPolling]
+    [clearAllTimers, disconnectRoom, elapsedSec, handleCallEndedPayload, startHttpFallbackPolling, startRingtone, stopRingtone]
   );
 
   const confirmEndCall = useCallback(async () => {

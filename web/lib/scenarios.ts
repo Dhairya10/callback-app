@@ -45,9 +45,8 @@ export interface TrickCardData {
   title: string;
   description: string;
   videoSrc: string;
-  posterCaption: string;
-  dialogue: { speaker: string; line: string }[];
-  visualHint: string;
+  posterSrc: string;
+  videoAriaLabel: string;
 }
 
 export interface CallResultPayload {
@@ -186,53 +185,37 @@ export const TRICKS: TrickCardData[] = [
     id: "label",
     title: "Label",
     description: "Name the feeling you hear. “It sounds like…”",
-    videoSrc: "/videos/trick-label.mp4",
-    posterCaption: "Dining table at night",
-    dialogue: [
-      { speaker: "Mummy", line: "“Hello! Finally time mil gaya? You must have been very busy.”" },
-      { speaker: "You", line: "“It sounds like you missed me.”" },
-      { speaker: "Mummy", line: "“…Bahut.”" },
-    ],
-    visualHint: "Name the feeling behind the tone, and their guard drops.",
+    videoSrc: "/videos/1-label.mp4",
+    posterSrc: "/videos/1-label.jpg",
+    videoAriaLabel:
+      "On the phone, Mummy says you must have been very busy. You say: It sounds like you missed me. She softens.",
   },
   {
     id: "ask_how_what",
     title: "Ask how or what",
     description: "Turn their demand into a “how” or “what” question.",
-    videoSrc: "/videos/trick-ask_how_what.mp4",
-    posterCaption: "Client in a café",
-    dialogue: [
-      { speaker: "Them", line: "“I need the website live by tomorrow morning.”" },
-      { speaker: "You", line: "“How do we test the payments by then?”" },
-      { speaker: "Them", line: "“…Okay. Friday. But not later.”" },
-    ],
-    visualHint: "A good “how” question gets them solving your problem.",
+    videoSrc: "/videos/2-ask-how-or-what.mp4",
+    posterSrc: "/videos/2-ask-how-or-what.jpg",
+    videoAriaLabel:
+      "A client wants the website by Wednesday. You ask: How do we test the payments by then? The deadline moves to Friday.",
   },
   {
     id: "exact_numbers",
     title: "Use exact numbers",
     description: "Go line by line. A round figure is a guess, so ask what’s in it.",
-    videoSrc: "/videos/trick-exact_numbers.mp4",
-    posterCaption: "Second-hand scooter",
-    dialogue: [
-      { speaker: "Them", line: "“Around sixty thousand, bas.”" },
-      { speaker: "You", line: "“New tyres are 4,500 and service is 2,200. So 53,300.”" },
-      { speaker: "Them", line: "“…Fifty-four. Final.”" },
-    ],
-    visualHint: "Break round numbers into real line items.",
+    videoSrc: "/videos/3-use-exact-numbers.mp4",
+    posterSrc: "/videos/3-use-exact-numbers.jpg",
+    videoAriaLabel:
+      "A scooter is for sale at 60,000. You add up the tyres and the service and say 53,300. The price drops to 54,000.",
   },
   {
     id: "hold_silence",
     title: "Hold the silence",
     description: "After they make an offer, say nothing. Let them fill the gap.",
-    videoSrc: "/videos/trick-hold_silence.mp4",
-    posterCaption: "Furniture shop at closing",
-    dialogue: [
-      { speaker: "Them", line: "“Okay, eighteen thousand.”" },
-      { speaker: "You", line: "(3 seconds of silence…)" },
-      { speaker: "Them", line: "“…Chalo, sixteen five. Delivery free.”" },
-    ],
-    visualHint: "Count to three after an offer. Let them speak next.",
+    videoSrc: "/videos/4-hold-the-silence.mp4",
+    posterSrc: "/videos/4-hold-the-silence.jpg",
+    videoAriaLabel:
+      "A shopkeeper offers a sofa for 18,000. You stay silent for three seconds. He drops the price to 16,500.",
   },
 ];
 

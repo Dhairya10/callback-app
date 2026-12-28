@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import { SCENARIOS, formatTimer, type ScenarioId } from "@/lib/scenarios";
 import { NpcAvatar } from "./CharacterAvatar";
 import { BackChevronIcon, GoalPinIcon, PhoneIcon } from "./Icons";
@@ -9,6 +9,7 @@ export function ChatScreen({
   scenarioId,
   inCall,
   elapsedSec,
+  lastCallDurationSec,
   hangupBanner,
   onBack,
   onStartCall,
@@ -18,6 +19,7 @@ export function ChatScreen({
   scenarioId: ScenarioId;
   inCall: boolean;
   elapsedSec: number;
+  lastCallDurationSec?: number | null;
   hangupBanner: string | null;
   onBack: () => void;
   onStartCall: () => void;
@@ -25,6 +27,11 @@ export function ChatScreen({
   onRequestEndCall: () => void;
 }) {
   const sc = SCENARIOS[scenarioId];
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "instant" as ScrollBehavior });
+  }, [scenarioId, inCall, lastCallDurationSec]);
 
   return (
     <main className="chat-screen">
@@ -145,20 +152,41 @@ export function ChatScreen({
             </button>
           </>
         ) : (
-          <button
-            type="button"
-            className="call-card call-card-missed"
-            onClick={onStartCall}
-          >
-            <div className="call-card-icon call-card-icon-active">
-              <PhoneIcon size={18} color="#0A0A0A" />
-            </div>
-            <div>
-              <div className="call-card-title">Missed voice call</div>
-              <div className="call-card-sub">Tap to call back</div>
-            </div>
-          </button>
+          <>
+            <button
+              type="button"
+              className="call-card call-card-missed"
+              onClick={onStartCall}
+            >
+              <div className="call-card-icon call-card-icon-active">
+                <PhoneIcon size={18} color="#0A0A0A" />
+              </div>
+              <div>
+                <div className="call-card-title">Missed voice call</div>
+                <div className="call-card-sub">Tap to call back</div>
+              </div>
+            </button>
+
+            {lastCallDurationSec != null && (
+              <button
+                type="button"
+                className="call-card call-card-ongoing"
+                onClick={onStartCall}
+              >
+                <div className="call-card-icon call-card-icon-active">
+                  <PhoneIcon size={18} color="#0A0A0A" />
+                </div>
+                <div>
+                  <div className="call-card-title">Voice call</div>
+                  <div className="call-card-sub call-card-sub-ongoing">
+                    {formatTimer(lastCallDurationSec)} · Tap to call again
+                  </div>
+                </div>
+              </button>
+            )}
+          </>
         )}
+        <div ref={bottomRef} />
       </div>
     </main>
   );

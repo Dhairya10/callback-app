@@ -66,20 +66,29 @@ def safe_parse_json(text: str) -> Dict[str, Any]:
     return {}
 
 
+def _thought_impact(turn: TurnRecord) -> str:
+    tr = turn.thought_raw if isinstance(turn.thought_raw, dict) else {}
+    imp = str(tr.get("impact", "neutral")).strip().lower()
+    return imp if imp in ("worked", "hurt", "missed_clue", "neutral") else "neutral"
+
+
 def is_missed_clue_turn(turn: TurnRecord, secret_state: str) -> bool:
-    return (
-        secret_state != "OPEN"
-        and turn.clue_dropped_just_before
-        and "ask_about_clue" not in turn.judge_flags
-    )
+    if secret_state == "OPEN":
+        return False
+    if turn.clue_dropped_just_before and "ask_about_clue" not in turn.judge_flags:
+        return True
+    return _thought_impact(turn) == "missed_clue"
 
 
 def filter_candidate_turns(session: CallSession) -> List[TurnRecord]:
     """
-    Spec §6.2 candidate filter:
+    Spec §6.2 candidate filter (supports both `rules_judge` and `llm_tools` modes):
       - Exclude turns with < 3 words unless explicit `accept_offer` or `abusive`
-      - Exclude turns with `net_delta == 0` unless `is_missed_clue`
+      - In `rules_judge` mode: exclude `net_delta == 0` unless `is_missed_clue`
+      - In `llm_tools` mode (where deltas are 0): include turns with non-neutral background `thought_raw.impact`
+        (or any substantive >=4-word turn with a thought if all impacts were neutral)
     """
+    has_any_deltas = any(t.net_delta != 0 for t in session.turns)
     candidates: List[TurnRecord] = []
     for t in session.turns:
         words = [w for w in (t.user_raw or "").strip().split() if w]
@@ -87,8 +96,13 @@ def filter_candidate_turns(session: CallSession) -> List[TurnRecord]:
         if len(words) < 3 and not is_special:
             continue
         missed_clue = is_missed_clue_turn(t, session.secret_state)
-        if t.net_delta == 0 and not missed_clue:
-            continue
+        if has_any_deltas or session.engine_mode == "rules_judge":
+            if t.net_delta == 0 and not missed_clue:
+                continue
+        else:
+            impact = _thought_impact(t)
+            if impact == "neutral" and not missed_clue:
+                continue
         candidates.append(t)
     return candidates
 
@@ -110,6 +124,13 @@ def _mark_for_turn(turn: TurnRecord, secret_state: str) -> str:
         return "amber"
     if turn.net_delta > 0:
         return "green"
+    if turn.net_delta < 0:
+        return "red"
+    impact = _thought_impact(turn)
+    if impact == "worked":
+        return "green"
+    if impact == "missed_clue":
+        return "amber"
     return "red"
 
 
@@ -184,9 +205,9 @@ def deterministic_fallback_selection(
             chosen_ids.add(t.turn_index)
 
     # 1. Best positive turn
-    positives = [t for t in with_thoughts if t.net_delta > 0 and not is_missed_clue_turn(t, session.secret_state)]
+    positives = [t for t in with_thoughts if _mark_for_turn(t, session.secret_state) == "green"]
     if positives:
-        _pick(max(positives, key=lambda t: t.net_delta))
+        _pick(max(positives, key=lambda t: (t.net_delta, t.turn_index)))
 
     # 2. Missed clue turn if secret stayed locked
     missed = [t for t in with_thoughts if is_missed_clue_turn(t, session.secret_state)]
@@ -194,9 +215,9 @@ def deterministic_fallback_selection(
         _pick(missed[0])
 
     # 3. Worst negative turn
-    negatives = [t for t in with_thoughts if t.net_delta < 0]
+    negatives = [t for t in with_thoughts if _mark_for_turn(t, session.secret_state) == "red"]
     if negatives:
-        _pick(min(negatives, key=lambda t: t.net_delta))
+        _pick(min(negatives, key=lambda t: (t.net_delta, -t.turn_index)))
 
     # Fill up to 3 by magnitude if still slots left
     for t in sorted(with_thoughts, key=lambda x: abs(x.delta_trust) + abs(x.delta_patience), reverse=True):
@@ -385,6 +406,7 @@ async def generate_debrief(
     settings: Settings,
     transliterate_fn: Optional[TransliterateFn] = None,
     llm_caller: Optional[Callable[[], Awaitable[Dict[str, Any]]]] = None,
+    trace_out: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Optional[Dict[str, Any]], bool]:
     """
     Generate, validate, and transliterate the debrief payload.
@@ -392,6 +414,11 @@ async def generate_debrief(
     Returns `(None, True)` only when both LLM failed AND `thought_raw` is missing on all candidate turns.
     """
     candidates = filter_candidate_turns(session)
+    prompt_input = _build_debrief_user_prompt(session, scenario, candidates) if candidates else ""
+    if trace_out is not None:
+        trace_out["prompt_input"] = prompt_input
+        trace_out["raw_output"] = {}
+
     if not candidates:
         return (
             {
@@ -408,10 +435,14 @@ async def generate_debrief(
             parsed = await asyncio.wait_for(llm_caller(), timeout=settings.debrief.timeout_seconds)
         else:
             parsed = await _call_gpt_debrief(session, scenario, settings, candidates)
+        if trace_out is not None:
+            trace_out["raw_output"] = parsed if isinstance(parsed, dict) else {}
         if not isinstance(parsed, dict) or not parsed.get("moments"):
             fallback_used = True
     except Exception as exc:
         logger.warning("Debrief LLM failed or timed out (%s); using deterministic fallback", exc)
+        if trace_out is not None:
+            trace_out["error"] = str(exc)
         fallback_used = True
 
     if fallback_used:
