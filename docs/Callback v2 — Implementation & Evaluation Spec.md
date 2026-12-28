@@ -127,7 +127,7 @@ flowchart TD
      - `Home` titles read like saved phone contacts (`Meera (HR)`, `Papa`, `Rajesh (Boss)`, `Neha (Teammate)`). Titles `<= 13` characters use `Newsreader 32px/36px`; titles **`> 13` characters automatically step down to `26px`** so long role suffixes never clip.
      - **Every other screen in the app** (`Countdown`, `Calling`, `Call`, `Result`, `Waiting`, `Thoughts`, `CreateReview`, `CreateDetails`) uses **only the person's name without the parenthetical role** (`Meera`, `Papa`, `Rajesh`, `Neha`).
    - **State A — No saved custom characters (`Main.dc.html`):**
-     - 3 stacked panels sharing flex height (`min-height: 160px` each, `gap: 12px`, entire panel tappable + `44×44` `#7BD88F` call badge bottom-left + bottom-right portrait SVG), always in this exact order:
+     - 3 stacked panels sharing flex height (`min-height: 172px` each, `gap: 10px`, entire panel tappable + `44×44` `#7BD88F` call badge bottom-left + bottom-right portrait SVG), always in this exact order:
        1. **`Meera (HR)`** (`#3B4A5E`) — `"Always nice, never says yes"` (`aria-label="Call Meera, your HR. Always nice, never says yes"`)
        2. **`Papa`** (`#51435A`) — `"Always worried, never admits it"` (`aria-label="Call Papa. Always worried, never admits it"`)
        3. **`Rajesh (Boss)`** (`#564E49`) — `"Everything is urgent"` (`aria-label="Call Rajesh, your boss. Everything is urgent"`)
@@ -300,7 +300,7 @@ flowchart LR
    - **Deterministic Python Face Assignment (`pick_avatar_face()`, Note `c9` — code picks, NEVER the LLM):**
      - `gender` & `age` both clear → exact matching face from the 6 (`woman_young`, `woman_middle`, `woman_older`, `man_young`, `man_middle`, `man_older`).
      - `age == "unclear"` → random face of `gender`, excluding `used_face_ids` (passed from `localStorage` via `/api/token`) when unused faces remain.
-     - `gender == "unclear"` → random face across all 6 (excluding `used_face_ids` when possible), and `description` uses `"they"`.
+     - `gender == "unclear"` → random face across all 6, or across the two of that age when the age is clear (excluding `used_face_ids` when possible), and `description` uses `"they"`.
    - Encrypts `hidden_sheet` into `sealedSheet` (AES-256-GCM with its own `SHEET_SECRET`, so changing LiveKit keys never breaks saved characters) so hidden worries and unlock levers are **never** readable in the UI or DevTools, persists public recovery slice to `store.py` (`:8082`), and dispatches `character_created` RPC. The payload also carries `intake` (the player's side and the app's side of the conversation), saved in `localStorage` with the character so later edits can use it. `DELETE` removes it too (`c12`).
    - The sheet never contains the character's name or gender. Both, including Hindi verb forms, are added at call time from the saved name and `faceId`, so changing either needs no AI call.
 
@@ -334,7 +334,7 @@ Every rehearsal call—whether with **Meera**, **Papa**, **Rajesh**, or a **crea
 | **What Shuts Them Down** *(first time: cold; again: a no)* | Comparing yourself to coworkers, sudden threats to quit | Being told he won’t understand (`"Aap nahi samjhoge"`) | Blame, or refusing work with no alternative |
 | **Polite Brush-Off (`Amber` Trap)** | `"Let’s revisit this next quarter."` | `"Abhi ruk jao. Kuch mahine baad baat karte hain."` | `"I’ll try."` |
 | **Can Agree To (`authority_ceiling`)** | Taking your case to her boss, **with your number and a date** (cannot approve an exception alone; normal policy leave she can) | His support, or a fixed time window to try it | A clear working rule, a new date, or one task less |
-| **Draft `life_facts` *(Color Only; Caller Wins on Shared Life)*** | • Eight years in HR.<br>• Her boss turned down the last exception she asked for, because she had no proof.<br>• Her own promotion came a year late. | • Thirty years in the same company.<br>• Once said no to a job in another city, and still thinks about it.<br>• Walks every morning with two old friends. | • Manager for five years, with a team of nine.<br>• His own boss asks him for an update every morning.<br>• Used to do your job, and worked every weekend himself. |
+| **Draft `life_facts` *(Color Only; Caller Wins on Shared Life; edit them in [`agent/life_facts.yaml`](../agent/life_facts.yaml), which wins over this table)*** | • Eight years in HR.<br>• Her boss turned down the last exception she asked for, because she had no proof.<br>• Her own promotion came a year late. | • Thirty years in the same company.<br>• Once said no to a job in another city, and still thinks about it.<br>• Walks every morning with two old friends. | • Manager for five years, with a team of nine.<br>• His own boss asks him for an update every morning.<br>• Used to do your job, and worked every weekend himself. |
 | **Voice (`bulbul:v4-flash`)** | `simran_enhi_customer` | `ratan_hi_customer_expressive` | `dev_en_conversational` |
 
 #### When They Go Cold, and How to Repair It
@@ -414,7 +414,7 @@ Runs in background after each reply (`0ms` voice latency). It is the **only** so
 
 ### 4.3 Layer 2 — End-of-Call Outcome & `<= 40-char` Headline Judge (`agent/evaluation.py`, Notes `e1`, `e7`, `k1`, `g3`)
 
-One LLM call (`gpt-6.3-astra`, running alongside `debrief.py` during the `#0A0A0A` `"Call ended"` hold) reads **what was actually said** and returns `{ color, outcome, headline }`. Call length plays no part.
+One LLM call (`gpt-6.3-astra`, running alongside `debrief.py` during the `#0A0A0A` `"Call ended"` hold) reads **what was actually said** and returns `{ outcome, headline }`. Code maps each outcome to its color, so the two can never disagree. Call length plays no part.
 
 - **Too little said:** the LLM may return `outcome = "too_little"` when there was no real conversation. That shows `RESULT_SHORT`. If the player never spoke at all, code sets this without an LLM call. A clear yes or no is never `too_little`.
 - **Got less than they asked for:** Green if they agreed to something specific that is better than where things stood (asked for 20%, settled on 15%). Amber if the main thing is still open. Red if they accepted what they'd have got anyway (the 5% everyone gets).
@@ -447,6 +447,8 @@ One LLM call (`gpt-6.3-astra`, running alongside `debrief.py` during the `#0A0A0
 3. **`GET /api/debrief/[sessionId]`** — Existing `:8082/sessions/:id` public HTTP fallback (extended to also recover `character_created` payloads if WebRTC drops right at the end of a `mode: "create"` call).
 4. **`POST /api/character/retry`** — `Try again` after a failed creation. Proxies `{ sessionId }` to the agent on `:8082`, which re-runs synthesis from the saved conversation and returns the same `character` payload as `character_created`.
 
+**Limit:** 30 calls an hour per internet connection, creating a character included (`web/lib/rateLimit.ts`).
+
 ### 5.2 Complete LiveKit RPC Contract
 
 | Mode | Direction | RPC Method | Payload | UI Behavior |
@@ -457,6 +459,7 @@ One LLM call (`gpt-6.3-astra`, running alongside `debrief.py` during the `#0A0A0
 | `both` | Web → Agent | `end_call` | `{}` | On `create`: immediate wrap with partial STT; On `call`: parallel Outcome + Debrief |
 | `call` | Agent → Web | `call_started` | `{"startedAtMs": 1766...}` | Stops ringtone, starts `00:00` count-up timer |
 | `call` | Agent → Web | `face_updated` | `{"turnIndex": 2, "face": "surprised"}` | Animates `180×180` `NpcAvatar` live across the 6 expressions |
+| `call` | Agent → Web | `call_ending` | `{"durationSec"}` | Sent the moment the call is over, whoever ended it. Shows `"Call ended · MM:SS"` while the result is written |
 | `call` | Agent → Web | `call_ended` | `{"outcome", "color", "headline", "durationSec", "debriefEligible", "waitFaces"}` | Paints `#0F2E26` / `#38280C` / `#3A1214` + `<= 40c` headline |
 | `call` | Agent → Web | `debrief_ready` / `debrief_failed` | `{"moments", "nextTimeTrick"}` / `{}` | Morphs `WAIT_REACT` → `DEBRIEF` (or `WAIT_FAILED`) |
 
@@ -465,7 +468,7 @@ One LLM call (`gpt-6.3-astra`, running alongside `debrief.py` during the `#0A0A0
 ## 6. File-by-File Implementation Plan & Verification Matrix
 
 ### 6.1 Python Voice Worker (`agent/`)
-1. **`agent/scenarios/meera.yaml`, `papa.yaml`, `rajesh.yaml` *(retiring `raise.yaml` & `deposit.yaml`)*:** Encode the exact `k3`, `k4`, `k5` character sheets, `g1` first lines, brush-offs, authority ceilings, and draft `life_facts`.
+1. **`agent/scenarios/meera.yaml`, `papa.yaml`, `rajesh.yaml` *(retiring `raise.yaml` & `deposit.yaml`)*:** Encode the exact `k3`, `k4`, `k5` character sheets, `g1` first lines, brush-offs, and authority ceilings. The draft `life_facts` live on their own in `agent/life_facts.yaml`, so they can be edited without touching anything else.
 2. **`agent/creator.py` *(New)*:** `CreatorVoiceAgent` (`2.0s` endpointing, `8s`/`28s` silence timers, `creator_prompt` RPC, 4-slot easy question prompt with `NEVER ASK` rules & 6-question cap, interim STT capture on early `End`, `gpt-6.3-astra` single-call synthesizer, deterministic `pick_avatar_face()`, AES-256-GCM `sealedSheet` crypto, and `:8082/characters/resynthesize` handler).
 3. **[agent/config.py](../agent/config.py) & [agent/settings.yaml](../agent/settings.yaml):** Unified `CharacterSheet` loader (built-in YAML or decrypted `sealedSheet`), 3-way Hindi gender grammar (`woman`, `man`, `none`), and the 10-slot per-avatar `voices:` config map (`creator`, `meera`, `papa`, `rajesh`, and `avatars.{woman_young..man_older}` initialized with working placeholder speaker IDs for manual YAML selection).
 4. **`agent/evaluation.py` *(New)*, [agent/thought.py](../agent/thought.py), [agent/debrief.py](../agent/debrief.py), [agent/main.py](../agent/main.py):** Mode router (`mode == "create"` vs `"call"`), call state and the before-each-reply note (§4.1), `end_call` as the only tool, replies saved from `conversation_item_added`, live `face_updated` RPC, parallel Layer 2 + Layer 3 evaluation, retirement of `judge.py` / `rules.py`, and removal of the 10-min cut-off and of `min_debrief_seconds` / `minDebriefSec` everywhere (`config.py`, `settings.yaml`, `store.py`, `useCallSession.ts`, `OutcomeFlow.tsx`, `scenarios.ts`). Keep the text helpers in `guard.py` (`clean_roman_text`, `fallback_romanize`, `has_devanagari`), which `thought.py` and `debrief.py` use; its offer rewriting goes. Update `trace.py`, `tools/inspector.py` and the v1 tests that import retired code.

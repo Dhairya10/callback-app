@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { TRICKS, TRICKS_BY_ID, type TrickId } from "@/lib/scenarios";
+import { TRICKS, TRICKS_BY_ID, type TrickId } from "@/lib/characters";
 import { trackEvent } from "@/lib/telemetry";
 import { BackChevronIcon } from "./Icons";
 

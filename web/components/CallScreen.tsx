@@ -1,61 +1,87 @@
 "use client";
 
 import React from "react";
-import { SCENARIOS, formatTimer, type ScenarioId } from "@/lib/scenarios";
-import type { CallStatusKind } from "@/hooks/useCallSession";
-import { NpcAvatar } from "./CharacterAvatar";
-import { ChatBubbleIcon, PhoneIcon } from "./Icons";
+import { formatTimer, type FaceExpression, type Person } from "@/lib/characters";
+import type { CallStatus } from "@/hooks/useCallSession";
+import { RoundFace } from "./CharacterAvatar";
+import { PhoneIcon } from "./Icons";
+import { Sheet } from "./Sheet";
 
+export function EndButton({ onClick }: { onClick: () => void }) {
+  return (
+    <div className="end-wrap">
+      <button type="button" className="end-btn" onClick={onClick} aria-label="End the call">
+        <PhoneIcon size={30} rotated />
+      </button>
+    </div>
+  );
+}
+
+/** Calling, on the call, and the moment after it while the result is being written. */
 export function CallScreen({
-  scenarioId,
+  person,
   status,
-  statusText,
+  message,
   elapsedSec,
-  onOpenChat,
-  onRequestEndCall,
+  face,
+  asking,
+  onEnd,
+  onKeepTalking,
+  onConfirmEnd,
   onCallAgain,
   onGoHome,
 }: {
-  scenarioId: ScenarioId;
-  status: CallStatusKind;
-  statusText: string;
+  person: Person;
+  status: CallStatus;
+  message: string;
   elapsedSec: number;
-  onOpenChat: () => void;
-  onRequestEndCall: () => void;
+  face: FaceExpression;
+  /** "End the call?" is open. */
+  asking: boolean;
+  onEnd: () => void;
+  onKeepTalking: () => void;
+  onConfirmEnd: () => void;
   onCallAgain: () => void;
   onGoHome: () => void;
 }) {
-  const sc = SCENARIOS[scenarioId];
-  const isTerminalError =
-    status === "mic_blocked" ||
-    status === "mic_missing" ||
-    status === "reconnect_failed" ||
-    status === "error";
+  if (status === "ending" || status === "ended") {
+    return (
+      <main className="screen outcome" style={{ backgroundColor: "#0A0A0A" }}>
+        <p className="outcome-timer" role="status">
+          Call ended · {formatTimer(elapsedSec)}
+        </p>
+        <div className="outcome-center">
+          <RoundFace faceId={person.faceId} face={face} size={180} blink />
+        </div>
+        <div className="outcome-actions" style={{ height: 80 }} />
+      </main>
+    );
+  }
 
-  const showTimer = status === "connected" && !statusText;
-  const displaySlot = showTimer ? formatTimer(elapsedSec) : statusText || "Calling…";
-  const isAlertLine =
-    status === "no_sound" ||
-    status === "reconnecting" ||
-    status === "reconnected" ||
-    isTerminalError;
-
+  const failed = status === "failed";
+  const ringing = status === "calling" && !message;
   return (
-    <main className="call-screen">
-      <div className="call-identity">
-        <NpcAvatar scenarioId={scenarioId} face="listening" size={180} blink={!isTerminalError} />
-        <h1 className="call-name">{sc.displayName}</h1>
-        <div
-          className={`call-status-slot ${isAlertLine ? "call-status-alert" : ""}`}
-          role="status"
-          aria-live="polite"
-        >
-          {displaySlot}
+    <main className="screen call">
+      <div className="call-top">
+        <h1>{person.name}</h1>
+        {status === "live" && !message ? (
+          <span className="call-status" role="timer" aria-label="Time on the call">
+            {formatTimer(elapsedSec)}
+          </span>
+        ) : (
+          <span className="call-status" role="status">
+            {message || "Calling…"}
+          </span>
+        )}
+      </div>
+      <div className="call-face">
+        <div className="call-face-box">
+          {ringing && <span className="call-ring" />}
+          <RoundFace faceId={person.faceId} face={face} size={180} blink={!failed} />
         </div>
       </div>
-
-      {isTerminalError ? (
-        <div className="btn-row-2">
+      {failed ? (
+        <div className="call-failed btn-row-2">
           <button type="button" className="btn-primary" onClick={onCallAgain}>
             Call again
           </button>
@@ -64,60 +90,17 @@ export function CallScreen({
           </button>
         </div>
       ) : (
-        <div className="call-controls">
-          <div className="call-action-wrap">
-            <button
-              type="button"
-              className="call-circle-btn call-circle-chat"
-              onClick={onOpenChat}
-              aria-label="Open chat while call continues"
-            >
-              <ChatBubbleIcon size={26} />
-            </button>
-            <span className="call-action-label">Chat</span>
-          </div>
-
-          <div className="call-action-wrap">
-            <button
-              type="button"
-              className="call-circle-btn call-circle-end"
-              onClick={onRequestEndCall}
-              aria-label="End call"
-            >
-              <PhoneIcon size={26} color="#FFFFFF" rotated />
-            </button>
-            <span className="call-action-label">End</span>
-          </div>
-        </div>
+        <EndButton onClick={onEnd} />
+      )}
+      {asking && status === "live" && (
+        <Sheet
+          title="End the call?"
+          keepLabel="Keep talking"
+          goLabel="End"
+          onKeep={onKeepTalking}
+          onGo={onConfirmEnd}
+        />
       )}
     </main>
-  );
-}
-
-export function EndCallConfirmModal({
-  open,
-  onKeepTalking,
-  onConfirmEnd,
-}: {
-  open: boolean;
-  onKeepTalking: () => void;
-  onConfirmEnd: () => void;
-}) {
-  if (!open) return null;
-  return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="end-call-title">
-      <div className="modal-sheet">
-        <h2 id="end-call-title" className="modal-title">
-          End the call?
-        </h2>
-        <p className="modal-sub">You’ll see how it went.</p>
-        <button type="button" className="btn-primary" onClick={onKeepTalking}>
-          Keep talking
-        </button>
-        <button type="button" className="btn-danger" onClick={onConfirmEnd}>
-          End
-        </button>
-      </div>
-    </div>
   );
 }

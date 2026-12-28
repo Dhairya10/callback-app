@@ -17,4 +17,5 @@ Mermaid fenced code blocks do not render visually in the user's IDE viewer. Foll
 
 ## UI Wireframes Source of Truth
 
-- Always treat the live wireframes artifact at `https://claude.ai/artifact/XaX8URwsLZMRffgozPwGbd#page-dcb81aee8d83` (inspected via the `browser` subagent) as the canonical UI, copy, and SVG expression reference rather than the older static snapshot in `docs/Wireframes-project/`.
+- Always treat the live **Callback v2** wireframes artifact at `https://claude.ai/artifact/31W8o9yDTw3BPqTKAyCtKV#page-ad8469206456` as the canonical UI, copy, and SVG expression reference. The older v1 artifact and the static snapshot in `docs/Wireframes-project/` are out of date.
+- The decisions table in `docs/Callback v2 — Implementation & Evaluation Spec.md` (§1.1) wins wherever a wireframe note still says something else.

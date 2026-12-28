@@ -1,281 +1,379 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import type { CallResultPayload, CharacterId, ScenarioId, TrickId } from "@/lib/scenarios";
+import {
+  BUILT_IN_PEOPLE,
+  customToPerson,
+  type CustomCharacter,
+  type Person,
+  type PlayerProfile,
+} from "@/lib/characters";
+import { loadProfile, saveProfile } from "@/lib/storage";
 import { initTelemetry, trackEvent } from "@/lib/telemetry";
 import { useCallSession } from "@/hooks/useCallSession";
-import { useNavStack } from "@/hooks/useNavStack";
-import { WelcomeScreen } from "@/components/WelcomeScreen";
-import { CharacterPickScreen } from "@/components/CharacterPickScreen";
-import { HomeInboxScreen } from "@/components/HomeInboxScreen";
+import { useCreateSession } from "@/hooks/useCreateSession";
+import { useCustomCharacters } from "@/hooks/useCustomCharacters";
+import { useNavStack, type NavState } from "@/hooks/useNavStack";
+import { CallScreen } from "@/components/CallScreen";
+import { CountdownScreen, type PanelRect } from "@/components/CountdownScreen";
+import { CharacterEditScreen, CharacterTextScreen, CreateCallScreen } from "@/components/CreateCharacterScreens";
+import { HomeScreen } from "@/components/HomeScreen";
+import { DebriefScreen, ResultScreen, WaitFailedScreen, WaitReactScreen } from "@/components/OutcomeFlow";
+import { ProfileAvatarScreen, ProfileEditScreen, ProfileNameScreen } from "@/components/ProfileScreens";
 import { TricksScreen } from "@/components/TricksScreen";
-import { ChatScreen } from "@/components/ChatScreen";
-import { CallScreen, EndCallConfirmModal } from "@/components/CallScreen";
-import {
-  DebriefScreen,
-  ResultScreen,
-  WaitFailedScreen,
-  WaitReactScreen,
-} from "@/components/OutcomeFlow";
+import { WelcomeScreen } from "@/components/WelcomeScreen";
 
-const CHAR_STORAGE_KEY = "callback_character";
-const EMPTY_READ_CHATS: Record<ScenarioId, boolean> = {
-  raise: false,
-  papa: false,
-  deposit: false,
-};
+const EMPTY_PROFILE: PlayerProfile = { name: "", gender: "none" };
 
 export default function CallbackApp() {
-  const [character, setCharacter] = useState<CharacterId | null>(null);
-  const [readChats, setReadChats] = useState<Record<ScenarioId, boolean>>(EMPTY_READ_CHATS);
-  const [lastCallDurations, setLastCallDurations] = useState<Partial<Record<ScenarioId, number>>>({});
-  const [showEndModal, setShowEndModal] = useState(false);
+  const [profile, setProfile] = useState<PlayerProfile | null>(null);
+  const [typedName, setTypedName] = useState("");
+  const [askingEnd, setAskingEnd] = useState(false);
   const [debriefScrollY, setDebriefScrollY] = useState(0);
+  const countdownFromRef = useRef<PanelRect | null>(null);
+  const callNoRef = useRef(0);
+  const editBackRef = useRef<(() => boolean) | null>(null);
 
-  const navRef = useRef<{ screen: string; scenarioId: ScenarioId }>({
-    screen: "WELCOME",
-    scenarioId: "raise",
-  });
+  const saved = useCustomCharacters();
+  const player = profile ?? EMPTY_PROFILE;
 
+  useKeyboardAwareHeight();
   useEffect(() => {
     initTelemetry();
-    try {
-      const saved = window.sessionStorage.getItem(CHAR_STORAGE_KEY);
-      if (saved === "aditi" || saved === "rohan") {
-        setCharacter(saved);
-      }
-    } catch {
-      // Ignore sessionStorage restrictions
-    }
+    setProfile(loadProfile());
   }, []);
 
-  const handleCallEndedRef = useRef<(res: CallResultPayload) => void>(() => {});
+  const findPerson = useCallback(
+    (id: string | undefined): Person | null => {
+      const custom = saved.characters.find((c) => c.id === id);
+      return custom ? customToPerson(custom) : BUILT_IN_PEOPLE.find((p) => p.id === id) ?? null;
+    },
+    [saved.characters]
+  );
 
-  const call = useCallSession({
-    onCallEnded: (res) => handleCallEndedRef.current(res),
-  });
+  // The two sessions finish on their own, and need the navigation that is set up below.
+  const onResultRef = useRef<() => void>(() => {});
+  const onCreatedRef = useRef<(c: CustomCharacter | null) => void>(() => {});
+  const call = useCallSession({ onResult: () => onResultRef.current() });
+  const create = useCreateSession({ onDone: (c) => onCreatedRef.current(c) });
 
-  const { nav, navigate } = useNavStack(call.isLiveCall);
-  navRef.current = { screen: nav.screen, scenarioId: nav.scenarioId };
+  const endCreate = () => {
+    if (!create.end()) goHome();
+  };
 
-  handleCallEndedRef.current = (res: CallResultPayload) => {
-    setShowEndModal(false);
-    const sid = navRef.current.scenarioId;
-    setLastCallDurations((prev) => ({ ...prev, [sid]: res.durationSec }));
-    const nextScreen = res.debriefEligible ? "RESULT" : "RESULT_SHORT";
-    // Brief pause when hanging up while player is looking at CHAT_IN_CALL so "{Name} hung up" flashes
-    if (navRef.current.screen === "CHAT_IN_CALL" && res.outcome === "they_hung_up") {
-      setTimeout(() => {
-        navigate({ screen: nextScreen, scenarioId: sid }, { replace: true });
-      }, 900);
-    } else {
-      navigate({ screen: nextScreen, scenarioId: sid }, { replace: true });
+  /** The phone's Back button. True if this screen dealt with it. */
+  const handleBack = (current: NavState): boolean => {
+    switch (current.screen) {
+      case "CALL":
+        if (call.status === "live") {
+          setAskingEnd((open) => !open);
+          return true;
+        }
+        if (call.status === "ending") return true;
+        call.reset();
+        return false;
+      case "CREATE_CALL":
+        if (create.status === "live" || create.status === "writing") {
+          create.end();
+          return true;
+        }
+        create.reset();
+        return false;
+      case "CREATE_EDIT":
+        return editBackRef.current?.() ?? false;
+      default:
+        return false;
     }
   };
 
-  const handleWelcomeStart = useCallback(() => {
-    if (character) {
-      navigate({ screen: "HOME", scenarioId: nav.scenarioId });
-    } else {
-      navigate({ screen: "CHARACTER_PICK", scenarioId: nav.scenarioId });
+  /** Whether Back can land on an older screen, or should go Home instead. */
+  const canShow = (target: NavState): boolean => {
+    switch (target.screen) {
+      case "CREATE_CALL":
+      case "COUNTDOWN":
+      case "CALL":
+        return false;
+      case "CREATE_REVIEW":
+      case "CREATE_DETAILS":
+      case "CREATE_EDIT":
+        return findPerson(target.personId)?.custom != null;
+      case "RESULT":
+        return target.callNo === callNoRef.current && call.result !== null && findPerson(target.personId) !== null;
+      case "WAIT_REACT":
+      case "WAIT_FAILED":
+      case "DEBRIEF":
+      case "TRICK_SINGLE":
+        return target.callNo === callNoRef.current && call.debriefStatus !== "idle" && findPerson(target.personId) !== null;
+      default:
+        return true;
     }
-  }, [character, nav.scenarioId, navigate]);
+  };
 
-  const handleSelectCharacter = useCallback(
-    (chosen: CharacterId) => {
-      const isSwitch = nav.screen === "CHARACTER_SWITCH";
-      const changed = character !== null && character !== chosen;
-      setCharacter(chosen);
-      try {
-        window.sessionStorage.setItem(CHAR_STORAGE_KEY, chosen);
-      } catch {
-        // Ignore
-      }
-      if (changed) {
-        setReadChats(EMPTY_READ_CHATS);
-        setLastCallDurations({});
-      }
-      trackEvent("character_selected", { character: chosen, is_switch: isSwitch });
-      navigate({ screen: "HOME", scenarioId: nav.scenarioId });
-    },
-    [character, nav.scenarioId, nav.screen, navigate]
-  );
+  const { nav, navigate, back, goHome } = useNavStack({ onBack: handleBack, canShow });
+  const person = findPerson(nav.personId);
+  const here = { personId: nav.personId, callNo: nav.callNo };
 
-  const handleOpenChat = useCallback(
-    (scenarioId: ScenarioId) => {
-      setReadChats((prev) => ({ ...prev, [scenarioId]: true }));
-      navigate({ screen: "CHAT", scenarioId });
-    },
-    [navigate]
-  );
-
-  const handleStartCall = useCallback(
-    (scenarioId: ScenarioId) => {
-      const activeChar: CharacterId = character ?? "aditi";
-      setDebriefScrollY(0);
-      navigate({ screen: "CALL", scenarioId });
-      void call.startCall(scenarioId, activeChar);
-    },
-    [call, character, navigate]
-  );
-
-  const handleSeeThoughts = useCallback(() => {
+  onResultRef.current = () => {
+    setAskingEnd(false);
     setDebriefScrollY(0);
-    if (call.debriefStatus === "ready" && call.debrief) {
-      navigate({ screen: "DEBRIEF", scenarioId: nav.scenarioId });
-    } else if (call.debriefStatus === "failed") {
-      navigate({ screen: "WAIT_FAILED", scenarioId: nav.scenarioId });
-    } else {
-      navigate({ screen: "WAIT_REACT", scenarioId: nav.scenarioId });
+    navigate({ screen: "RESULT", ...here }, { replace: true });
+  };
+
+  onCreatedRef.current = (character) => {
+    if (!character) {
+      goHome();
+      return;
     }
-  }, [call.debrief, call.debriefStatus, nav.scenarioId, navigate]);
+    saved.add(character);
+    navigate({ screen: "CREATE_REVIEW", personId: character.id }, { replace: true });
+  };
 
-  const handleReplayFromOutcome = useCallback(() => {
-    call.resetSession();
-    setDebriefScrollY(0);
-    navigate({ screen: "CHAT", scenarioId: nav.scenarioId });
-  }, [call, nav.scenarioId, navigate]);
+  // An update that failed earlier is tried again when the character is opened.
+  const openedId = nav.screen === "CREATE_DETAILS" || nav.screen === "CREATE_REVIEW" ? nav.personId : undefined;
+  const { updateSheet } = saved;
+  useEffect(() => {
+    if (openedId) void updateSheet(openedId);
+  }, [openedId, updateSheet]);
 
-  const handleGoHome = useCallback(() => {
-    call.resetSession();
-    setDebriefScrollY(0);
-    navigate({ screen: "HOME", scenarioId: nav.scenarioId });
-  }, [call, nav.scenarioId, navigate]);
+  useEffect(() => {
+    if (nav.screen !== "DEBRIEF") window.scrollTo(0, 0);
+  }, [nav.screen]);
 
-  const handleOpenSingleTrick = useCallback(
-    (trickId: TrickId, scrollY: number) => {
-      setDebriefScrollY(scrollY);
-      navigate({ screen: "TRICK_SINGLE", scenarioId: nav.scenarioId, trickId });
-    },
-    [nav.scenarioId, navigate]
-  );
+  const updateProfile = (next: PlayerProfile) => {
+    setProfile(next);
+    saveProfile(next);
+  };
 
-  if (nav.screen === "WELCOME") {
-    return <WelcomeScreen onStart={handleWelcomeStart} />;
+  const startCountdown = (id: string, panel?: HTMLElement) => {
+    const box = panel?.getBoundingClientRect();
+    countdownFromRef.current = box ? { top: box.top, left: box.left, width: box.width, height: box.height } : null;
+    call.prepareSound();
+    void updateSheet(id); // a head start, if this character's text was edited
+    navigate({ screen: "COUNTDOWN", personId: id });
+  };
+
+  const startCall = (p: Person) => {
+    callNoRef.current += 1;
+    setAskingEnd(false);
+    navigate({ screen: "CALL", personId: p.id, callNo: callNoRef.current }, { replace: true });
+    void call.startCall(p, player, p.custom ? () => saved.latestForCall(p.id) : undefined);
+  };
+
+  const leaveCall = () => {
+    call.reset();
+    goHome();
+  };
+
+  const startCreate = () => {
+    void create.start(player, [...new Set(saved.characters.map((c) => c.faceId))]);
+  };
+
+  const { screen } = nav;
+
+  if (screen === "WELCOME") {
+    return <WelcomeScreen onStart={() => navigate({ screen: profile ? "HOME" : "PROFILE_NAME" })} />;
   }
 
   return (
     <div className="app-stage">
       <div className="phone-shell">
-        {(nav.screen === "CHARACTER_PICK" || nav.screen === "CHARACTER_SWITCH") && (
-          <CharacterPickScreen
-            mode={nav.screen === "CHARACTER_SWITCH" ? "switch" : "pick"}
-            currentCharacter={character}
-            onSelect={handleSelectCharacter}
-            onBack={() => navigate({ screen: "HOME", scenarioId: nav.scenarioId })}
+        {screen === "PROFILE_NAME" && (
+          <ProfileNameScreen
+            initialName={typedName}
+            onBack={back}
+            onContinue={(name) => {
+              setTypedName(name);
+              navigate({ screen: "PROFILE_AVATAR" });
+            }}
           />
         )}
 
-        {nav.screen === "HOME" && (
-          <HomeInboxScreen
-            character={character ?? "aditi"}
-            readChats={readChats}
-            onOpenTricks={() => navigate({ screen: "TRICKS_CAROUSEL", scenarioId: nav.scenarioId })}
-            onOpenChat={handleOpenChat}
-            onSwitchCharacter={() =>
-              navigate({ screen: "CHARACTER_SWITCH", scenarioId: nav.scenarioId })
-            }
+        {screen === "PROFILE_AVATAR" && (
+          <ProfileAvatarScreen
+            name={typedName}
+            onBack={back}
+            onPick={(gender) => {
+              updateProfile({ name: typedName, gender });
+              trackEvent("profile_created", { gender });
+              navigate({ screen: "HOME" });
+            }}
           />
         )}
 
-        {nav.screen === "TRICKS_CAROUSEL" && (
-          <TricksScreen
-            mode="carousel"
-            onDone={() => navigate({ screen: "HOME", scenarioId: nav.scenarioId })}
+        {screen === "PROFILE_EDIT" && (
+          <ProfileEditScreen
+            profile={player}
+            onBack={back}
+            onSave={(next) => {
+              updateProfile(next);
+              back();
+            }}
           />
         )}
 
-        {nav.screen === "TRICK_SINGLE" && (
-          <TricksScreen
-            mode="single"
-            singleTrickId={nav.trickId}
-            onDone={() => navigate({ screen: "DEBRIEF", scenarioId: nav.scenarioId })}
+        {screen === "HOME" && (
+          <HomeScreen
+            profile={player}
+            characters={saved.characters}
+            onOpenProfile={() => navigate({ screen: "PROFILE_EDIT" })}
+            onCall={(p, panel) => startCountdown(p.id, panel)}
+            onOpenDetails={(id) => navigate({ screen: "CREATE_DETAILS", personId: id })}
+            onCreate={() => {
+              navigate({ screen: "CREATE_CALL" });
+              startCreate();
+            }}
+            onOpenTricks={() => navigate({ screen: "TRICKS_CAROUSEL" })}
           />
         )}
 
-        {(nav.screen === "CHAT" || nav.screen === "CHAT_IN_CALL") && (
-          <ChatScreen
-            scenarioId={nav.scenarioId}
-            inCall={nav.screen === "CHAT_IN_CALL"}
-            elapsedSec={call.elapsedSec}
-            lastCallDurationSec={lastCallDurations[nav.scenarioId] ?? null}
-            hangupBanner={call.hangupBanner}
-            onBack={() => navigate({ screen: "HOME", scenarioId: nav.scenarioId })}
-            onStartCall={() => handleStartCall(nav.scenarioId)}
-            onReturnToCall={() => navigate({ screen: "CALL", scenarioId: nav.scenarioId })}
-            onRequestEndCall={() => setShowEndModal(true)}
+        {screen === "TRICKS_CAROUSEL" && <TricksScreen mode="carousel" onDone={back} />}
+
+        {screen === "TRICK_SINGLE" && <TricksScreen mode="single" singleTrickId={nav.trickId} onDone={back} />}
+
+        {screen === "CREATE_CALL" && (
+          <CreateCallScreen
+            status={create.status}
+            line={create.line}
+            message={create.message}
+            getLevel={create.getLevel}
+            onEnd={endCreate}
+            onTryAgain={() => (create.status === "unwritten" ? void create.tryAgain() : startCreate())}
+            onGoHome={() => {
+              create.reset();
+              goHome();
+            }}
           />
         )}
 
-        {nav.screen === "CALL" && (
+        {(screen === "CREATE_REVIEW" || screen === "CREATE_DETAILS") && person?.custom && (
+          <CharacterTextScreen
+            character={person.custom}
+            review={screen === "CREATE_REVIEW"}
+            onBack={goHome}
+            onEdit={() => navigate({ screen: "CREATE_EDIT", personId: person.id })}
+            onCall={() => startCountdown(person.id)}
+            onSaveForLater={goHome}
+          />
+        )}
+
+        {screen === "CREATE_EDIT" && person?.custom && (
+          <CharacterEditScreen
+            character={person.custom}
+            backRef={editBackRef}
+            onCancel={back}
+            onSave={(edit) => {
+              saved.saveEdit(person.id, edit);
+              back();
+            }}
+            onDelete={() => {
+              goHome();
+              saved.remove(person.id);
+            }}
+          />
+        )}
+
+        {screen === "COUNTDOWN" && person && (
+          <CountdownScreen
+            person={person}
+            from={countdownFromRef.current}
+            onDone={() => startCall(person)}
+            onCancel={back}
+          />
+        )}
+
+        {screen === "CALL" && person && (
           <CallScreen
-            scenarioId={nav.scenarioId}
+            person={person}
             status={call.status}
-            statusText={call.statusText}
+            message={call.message}
             elapsedSec={call.elapsedSec}
-            onOpenChat={() => navigate({ screen: "CHAT_IN_CALL", scenarioId: nav.scenarioId })}
-            onRequestEndCall={() => setShowEndModal(true)}
-            onCallAgain={() => handleStartCall(nav.scenarioId)}
-            onGoHome={handleGoHome}
+            face={call.face}
+            asking={askingEnd}
+            onEnd={() => (call.status === "live" ? setAskingEnd(true) : leaveCall())}
+            onKeepTalking={() => setAskingEnd(false)}
+            onConfirmEnd={() => {
+              setAskingEnd(false);
+              void call.endCall();
+            }}
+            onCallAgain={() => startCountdown(person.id)}
+            onGoHome={leaveCall}
           />
         )}
 
-        {(nav.screen === "RESULT" || nav.screen === "RESULT_SHORT") && call.result && (
+        {screen === "RESULT" && person && call.result && (
           <ResultScreen
-            scenarioId={nav.scenarioId}
+            person={person}
             result={call.result}
-            shortCall={nav.screen === "RESULT_SHORT"}
-            onSeeThoughts={handleSeeThoughts}
-            onTryAgain={handleReplayFromOutcome}
-            onGoHome={handleGoHome}
+            onSeeThoughts={() =>
+              navigate({
+                screen:
+                  call.debriefStatus === "ready"
+                    ? "DEBRIEF"
+                    : call.debriefStatus === "failed"
+                      ? "WAIT_FAILED"
+                      : "WAIT_REACT",
+                ...here,
+              })
+            }
+            onCallAgain={() => startCountdown(person.id)}
+            onGoHome={leaveCall}
           />
         )}
 
-        {nav.screen === "WAIT_REACT" && call.result && (
+        {screen === "WAIT_REACT" && person && call.result && (
           <WaitReactScreen
-            scenarioId={nav.scenarioId}
+            person={person}
             result={call.result}
+            debrief={call.debrief}
             debriefStatus={call.debriefStatus}
-            onReadyToOpenDebrief={() =>
-              navigate({ screen: "DEBRIEF", scenarioId: nav.scenarioId }, { replace: true })
-            }
-            onDebriefFailed={() =>
-              navigate({ screen: "WAIT_FAILED", scenarioId: nav.scenarioId }, { replace: true })
-            }
+            onReady={() => navigate({ screen: "DEBRIEF", ...here }, { replace: true })}
+            onFailed={() => navigate({ screen: "WAIT_FAILED", ...here }, { replace: true })}
           />
         )}
 
-        {nav.screen === "WAIT_FAILED" && call.result && (
+        {screen === "WAIT_FAILED" && person && call.result && (
           <WaitFailedScreen
-            scenarioId={nav.scenarioId}
+            person={person}
             result={call.result}
-            onPlayAgain={handleReplayFromOutcome}
-            onGoHome={handleGoHome}
+            onCallAgain={() => startCountdown(person.id)}
+            onGoHome={leaveCall}
           />
         )}
 
-        {nav.screen === "DEBRIEF" && call.result && call.debrief && (
+        {screen === "DEBRIEF" && person && call.result && call.debrief && (
           <DebriefScreen
-            scenarioId={nav.scenarioId}
+            person={person}
             sessionId={call.sessionId}
             result={call.result}
             debrief={call.debrief}
             initialScrollY={debriefScrollY}
-            onOpenTrick={handleOpenSingleTrick}
-            onReplay={handleReplayFromOutcome}
-            onGoHome={handleGoHome}
+            onOpenTrick={(trickId, scrollY) => {
+              setDebriefScrollY(scrollY);
+              navigate({ screen: "TRICK_SINGLE", trickId, ...here });
+            }}
+            onOpenDetails={() => {
+              setDebriefScrollY(window.scrollY);
+              navigate({ screen: "CREATE_DETAILS", personId: person.id });
+            }}
+            onCallAgain={() => startCountdown(person.id)}
+            onGoHome={leaveCall}
           />
         )}
-
-        <EndCallConfirmModal
-          open={showEndModal}
-          onKeepTalking={() => setShowEndModal(false)}
-          onConfirmEnd={() => {
-            setShowEndModal(false);
-            void call.confirmEndCall();
-          }}
-        />
       </div>
     </div>
   );
+}
+
+/** Keeps full-height screens above the phone's keyboard, so Continue stays in view. */
+function useKeyboardAwareHeight() {
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const update = () => {
+      document.documentElement.style.setProperty("--app-h", `${Math.round(viewport.height * viewport.scale)}px`);
+    };
+    update();
+    viewport.addEventListener("resize", update);
+    return () => viewport.removeEventListener("resize", update);
+  }, []);
 }

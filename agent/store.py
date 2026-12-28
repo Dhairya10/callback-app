@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -11,12 +12,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from .config import Settings
+from .config import Settings, load_settings
 from .session import CallSession
 
 logger = logging.getLogger("callback.store")
 
 SESSION_ID_RE = re.compile(r"^sess_[0-9A-Z]{26}$")
+MAX_POST_BYTES = 128 * 1024
 DEFAULT_LOG_DIR = Path(os.environ.get("SESSION_LOG_DIR", "./agent/logs/sessions"))
 
 
@@ -37,48 +39,45 @@ class SessionStore:
         return self.log_dir / f"{session_id}.json"
 
     def build_record(self, session: CallSession, settings: Settings) -> Dict[str, Any]:
-        public_slice: Dict[str, Any] = {
-            "status": session.status,
-            "scenario_id": session.scenario_id,
-            "character": session.character,
-            "duration_seconds": session.duration_seconds,
-            "min_debrief_seconds": settings.call.min_debrief_seconds,
-            "result": session.result_payload,
-            "debrief": session.debrief,
-        }
-        internal_slice: Dict[str, Any] = {
-            "distinct_id": session.distinct_id,
-            "started_at": session.started_at,
-            "ended_at": session.ended_at,
-            "end_reason": session.end_reason,
-            "debrief_fallback_used": session.debrief_fallback_used,
-            "models": {
-                "judge": settings.judge.model,
-                "character": f"{settings.character.provider}/{settings.character.model}",
-                "debrief": f"{settings.debrief.provider}/{settings.debrief.model}",
-            },
-            "final_state": {
-                "trust": session.trust,
-                "patience": session.patience,
-                "secret_state": session.secret_state,
-                "limit": session.limit,
-                "agreed_deal": session.agreed_deal,
-                "outcome": session.outcome,
-            },
-            "turns": [t.to_internal_dict() for t in session.turns],
-        }
         return {
             "session_id": session.session_id,
-            "public": public_slice,
-            "internal": internal_slice,
+            "public": {
+                "mode": "call",
+                "status": session.status,
+                "character_id": session.character_id,
+                "duration_seconds": session.duration_seconds,
+                "result": session.result_payload,
+                "debrief": session.debrief,
+            },
+            "internal": {
+                "distinct_id": session.distinct_id,
+                "character_name": session.sheet.name,
+                "player": {"name": session.player.name, "gender": session.player.gender},
+                "started_at": session.started_at,
+                "ended_at": session.ended_at,
+                "end_reason": session.end_reason,
+                "outcome_fallback_used": session.outcome_fallback_used,
+                "debrief_fallback_used": session.debrief_fallback_used,
+                "models": {
+                    "character": settings.character.model,
+                    "thought": settings.thought.model,
+                    "outcome": settings.outcome.model,
+                    "debrief": settings.debrief.model,
+                },
+                "final_state": session.state.to_dict(),
+                "transcript": session.transcript,
+                "turns": [t.to_internal_dict() for t in session.turns],
+            },
         }
 
     def save(self, session: CallSession, settings: Settings) -> Path:
-        """Atomically write `<session_id>.json` using temp file + os.replace()."""
-        target = self._path_for(session.session_id)
-        payload = self.build_record(session, settings)
+        return self.write_record(session.session_id, self.build_record(session, settings))
+
+    def write_record(self, session_id: str, payload: Dict[str, Any]) -> Path:
+        """Write `<session_id>.json` in one step, so a reader never sees half a file."""
+        target = self._path_for(session_id)
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(dir=str(self.log_dir), prefix=f".{session.session_id}.", suffix=".tmp")
+        fd, tmp_name = tempfile.mkstemp(dir=str(self.log_dir), prefix=f".{session_id}.", suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump(payload, fh, ensure_ascii=False, indent=2)
@@ -93,8 +92,7 @@ class SessionStore:
             raise
         return target
 
-    def read_public(self, session_id: str) -> Optional[Dict[str, Any]]:
-        """Read ONLY `record['public']` for browser/Next.js debrief fallback."""
+    def read_record(self, session_id: str) -> Optional[Dict[str, Any]]:
         if not is_valid_session_id(session_id):
             return None
         path = self.log_dir / f"{session_id}.json"
@@ -102,11 +100,15 @@ class SessionStore:
             return None
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-            pub = raw.get("public")
-            return pub if isinstance(pub, dict) else None
+            return raw if isinstance(raw, dict) else None
         except Exception as exc:
             logger.warning("Failed reading session %s: %s", session_id, exc)
             return None
+
+    def read_public(self, session_id: str) -> Optional[Dict[str, Any]]:
+        """Only `record["public"]` ever reaches the browser."""
+        pub = (self.read_record(session_id) or {}).get("public")
+        return pub if isinstance(pub, dict) else None
 
 
 class _DualStackHTTPServer(ThreadingHTTPServer):
@@ -142,6 +144,29 @@ def route_public_get(store: SessionStore, raw_path: str) -> tuple[int, Dict[str,
     return 404, {"error": "not_found"}
 
 
+def route_private_post(store: SessionStore, raw_path: str, body: Dict[str, Any]) -> tuple[int, Dict[str, Any]]:
+    """
+    POST /characters/resynthesize and POST /characters/retry. Only `web` can reach these, over the
+    private network. Each request runs on its own thread, so it has its own event loop.
+    """
+    from . import creator  # here, because creator imports this module
+
+    path = (raw_path or "").split("?", 1)[0].rstrip("/")
+    settings = load_settings()
+    if path == "/characters/resynthesize":
+        updated = asyncio.run(creator.resynthesize_character(settings, body))
+        return (200, updated) if updated else (502, {"error": "update_failed"})
+    if path == "/characters/retry":
+        session_id = str(body.get("sessionId") or "")
+        if not is_valid_session_id(session_id):
+            return 400, {"error": "invalid_session_id"}
+        result = asyncio.run(creator.retry_creation(store, settings, session_id))
+        if result is None:
+            return 404, {"error": "not_found"}
+        return (502, {"error": "creation_failed"}) if result.get("failed") else (200, result)
+    return 404, {"error": "not_found"}
+
+
 def _make_handler(store: SessionStore):
     class PublicSessionHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
@@ -160,6 +185,25 @@ def _make_handler(store: SessionStore):
             status, body = route_public_get(store, self.path)
             self._send_json(status, body)
 
+        def do_POST(self) -> None:  # noqa: N802
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                if not 0 < length <= MAX_POST_BYTES:
+                    self._send_json(413 if length else 400, {"error": "bad_body"})
+                    return
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(body, dict):
+                    raise ValueError("body is not an object")
+            except (ValueError, UnicodeDecodeError):
+                self._send_json(400, {"error": "bad_body"})
+                return
+            try:
+                status, out = route_private_post(store, self.path, body)
+            except Exception:
+                logger.exception("POST %s failed", self.path)
+                status, out = 500, {"error": "internal"}
+            self._send_json(status, out)
+
     return PublicSessionHandler
 
 
@@ -168,7 +212,7 @@ def start_internal_server(
     log_dir: Optional[Path] = None,
 ) -> ThreadingHTTPServer:
     """
-    Start the private `:8082` debrief reader ONCE in the main supervisor process
+    Start the private `:8082` server (saved results, character edits) ONCE in the main supervisor process
     (before `cli.run_app(...)`, never inside `entrypoint()`), leaving `:8081` free
     for LiveKit's built-in production health server.
     """

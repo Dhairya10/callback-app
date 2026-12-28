@@ -5,15 +5,15 @@ import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
 
-from .config import ScenarioConfig, Settings
-from .guard import format_limit_display
-from .session import CallSession
+from .config import Settings
+from .session import CallSession, CallState, TurnRecord
 
 
 def is_dev_trace_enabled() -> bool:
@@ -77,270 +77,117 @@ class DevTracer:
         except Exception:
             pass
 
-    def call_start(
-        self,
-        session: CallSession,
-        scenario: ScenarioConfig,
-        settings: Settings,
-        connect_wait_ms: int,
-    ) -> None:
+    def call_start(self, session: CallSession, settings: Settings, speaker: str, connect_wait_ms: int) -> None:
         if not self.enabled:
             return
-        payload = {
-            "scenario_id": scenario.id,
-            "scenario_name": scenario.internal_name,
-            "npc_name": scenario.npc_name,
-            "character": session.character,
-            "engine_mode": session.engine_mode,
-            "connect_wait_ms": connect_wait_ms,
-            "models": {
-                "engine": session.engine_mode,
-                "stt": f"{settings.stt.model} ({settings.stt.mode}, VAD {settings.silence.vad_min_silence_ms}ms)",
-                "tts": f"{settings.voices.model} ({settings.voices.speaker_for(scenario.id)}, default=en-IN)",
-                "judge": (
-                    f"{settings.judge.model} ({settings.judge.apply_mode}, {settings.judge.timeout_seconds}s)"
-                    if session.engine_mode == "rules_judge"
-                    else "disabled (llm_tools)"
-                ),
-                "character": f"{settings.character.provider}:{settings.character.model} ({settings.character.effort})",
-                "thought": f"{settings.thought.provider}:{settings.thought.model} ({settings.thought.effort})",
-                "debrief": f"{settings.debrief.provider}:{settings.debrief.model} ({settings.debrief.effort})",
-            },
-            "initial_state": {
-                "trust": session.trust,
-                "patience": session.patience,
-                "limit": format_limit_display(session.scenario_id, session.limit),
-                "current_offer": format_limit_display(session.scenario_id, session.current_offer),
-                "secret_state": session.secret_state,
-            },
+        sheet = session.sheet
+        models = {
+            "stt": f"{settings.stt.model} ({settings.stt.mode}, VAD {settings.silence.vad_min_silence_ms}ms)",
+            "tts": f"{settings.voices.model} ({speaker})",
+            "character": f"{settings.character.model} ({settings.character.effort})",
+            "thought": f"{settings.thought.model} ({settings.thought.effort})",
+            "outcome": f"{settings.outcome.model} ({settings.outcome.effort})",
+            "debrief": f"{settings.debrief.model} ({settings.debrief.effort})",
         }
-        self._emit("call_start", payload)
-
-        header = (
-            f"[bold cyan]CALL STARTED[/bold cyan]  [bold]{scenario.display_name}[/bold] vs "
-            f"[bold]{session.character.title()}[/bold]  [dim]({self.session_id})[/dim]\n"
-            f"[dim]STT[/dim] {payload['models']['stt']}  ·  [dim]TTS[/dim] {payload['models']['tts']}\n"
-            f"[dim]Judge[/dim] {payload['models']['judge']}  ·  [dim]LLM[/dim] {payload['models']['character']}\n"
-            f"[dim]Start[/dim] trust={session.trust} patience={session.patience} "
-            f"limit={payload['initial_state']['limit']} connect={connect_wait_ms}ms"
+        self._emit(
+            "call_start",
+            {
+                "character_id": sheet.id,
+                "npc_name": sheet.name,
+                "player": session.player.name,
+                "player_gender": session.player.gender,
+                "connect_wait_ms": connect_wait_ms,
+                "models": models,
+                "initial_state": session.state.to_dict(),
+            },
         )
-        self._print(Panel(header, border_style="cyan", expand=False))
+        self._print(
+            Panel(
+                f"[bold cyan]CALL STARTED[/bold cyan]  [bold]{escape(sheet.contact_title)}[/bold]  "
+                f"[dim]({self.session_id})[/dim]\n"
+                f"[dim]STT[/dim] {models['stt']}  ·  [dim]TTS[/dim] {models['tts']}\n"
+                f"[dim]LLM[/dim] {models['character']}  ·  connect={connect_wait_ms}ms",
+                border_style="cyan",
+                expand=False,
+            )
+        )
 
-    def stt(
-        self,
-        turn_index: int,
-        user_raw: str,
-        timing_flags: Dict[str, bool],
-        extracted_amounts: List[Dict[str, Any]],
-        speech_dur_s: float = 0.0,
-    ) -> None:
+    def creator_start(self, speaker: str, settings: Settings) -> None:
         if not self.enabled:
             return
+        models = {
+            "tts": f"{settings.voices.model} ({speaker})",
+            "character": settings.character.model,
+            "creation": f"{settings.creation.model} ({settings.creation.effort})",
+        }
+        self._emit("creator_start", {"models": models})
+        self._print(Panel(f"[bold cyan]CREATE A CHARACTER[/bold cyan]  [dim]({self.session_id})[/dim]", expand=False))
+
+    def creator_line(self, who: str, text: str) -> None:
+        if not self.enabled:
+            return
+        self._emit("creator_line", {"who": who, "text": text})
+        self._print(f"  [bold {'green' if who == 'app' else 'blue'}][{who.upper()}][/]  {escape(text)}")
+
+    def creator_done(self, reason: str, result: Dict[str, Any], latency_ms: int) -> None:
+        if not self.enabled:
+            return
+        character = {k: v for k, v in (result.get("character") or {}).items() if k not in ("sealedSheet", "intake")}
+        status = "failed" if result.get("failed") else "empty" if result.get("empty") else "created"
+        self._emit(
+            "creator_done", {"reason": reason, "status": status, "latency_ms": latency_ms, "character": character}
+        )
+        self._print(f"  [bold magenta][CREATED][/]  {status} ({latency_ms}ms, {reason}) {escape(str(character))}")
+
+    def stt(self, turn_index: int, user_raw: str, silence_before_s: float = 0.0) -> None:
+        if not self.enabled:
+            return
+        words = len(user_raw.split())
         self._emit(
             "stt",
-            {
-                "user_raw": user_raw,
-                "word_count": len(user_raw.split()),
-                "speech_dur_s": round(speech_dur_s, 2),
-                "timing_flags": dict(timing_flags),
-                "extracted_amounts": list(extracted_amounts),
-            },
+            {"user_raw": user_raw, "word_count": words, "silence_before_s": round(silence_before_s, 1)},
             turn_index=turn_index,
         )
-        active_tflags = [k for k, v in timing_flags.items() if v]
-        amt_str = ", ".join(f"{a['raw']}→{a['value']}" for a in extracted_amounts) if extracted_amounts else "none"
-        tf_str = f"  [yellow]timing={active_tflags}[/yellow]" if active_tflags else ""
         self._print(
             f"\n[bold white]━━ TURN {turn_index} ━━[/bold white]\n"
-            f"  [bold blue][STT][/bold blue]    \"{user_raw}\"\n"
-            f"           [dim]words={len(user_raw.split())} amounts={amt_str}[/dim]{tf_str}"
+            f"  [bold blue][STT][/bold blue]    \"{escape(user_raw)}\"\n"
+            f"           [dim]words={words} quiet before={silence_before_s:.1f}s[/dim]"
         )
 
-    def judge(
-        self,
-        turn_index: int,
-        latency_ms: int,
-        input_text: str,
-        probabilities: Dict[str, float],
-        thresholds: Dict[str, float],
-        flags: Dict[str, bool],
-        suppressed: List[Dict[str, str]],
-        timed_out: bool = False,
-        error: Optional[str] = None,
-    ) -> None:
-        if not self.enabled:
-            return
-        fired = sorted(k for k, v in flags.items() if v)
-        near_misses: Dict[str, float] = {}
-        for qid, prob in probabilities.items():
-            th = float(thresholds.get(qid, 0.5))
-            if not flags.get(qid, False) and prob >= max(0.25, th - 0.18):
-                near_misses[qid] = round(prob, 3)
-
-        self._emit(
-            "judge",
-            {
-                "latency_ms": latency_ms,
-                "timed_out": timed_out,
-                "error": error,
-                "input_text": input_text,
-                "probabilities": {k: round(float(v), 4) for k, v in probabilities.items()},
-                "thresholds": {k: float(thresholds.get(k, 0.5)) for k in probabilities},
-                "fired_flags": fired,
-                "suppressed_conflicts": suppressed,
-                "near_misses": near_misses,
-            },
-            turn_index=turn_index,
-        )
-
-        if timed_out or error:
-            self._print(
-                f"  [bold red][JUDGE][/bold red]  {latency_ms}ms  [red]FALLBACK ({error or 'timeout'})[/red]"
-            )
-            return
-
-        fired_txt = ", ".join(f"{f}({probabilities.get(f, 0):.2f})" for f in fired) or "none"
-        supp_txt = (
-            "  [magenta]suppressed=" + ", ".join(f"{s['suppress']}←{s['if_true']}" for s in suppressed) + "[/magenta]"
-            if suppressed
-            else ""
-        )
-        nm_txt = (
-            "  [dim]near=" + ", ".join(f"{k}:{v:.2f}" for k, v in near_misses.items()) + "[/dim]"
-            if near_misses
-            else ""
-        )
-        self._print(
-            f"  [bold magenta][JUDGE][/bold magenta]  {latency_ms}ms  fired=[bold]{fired_txt}[/bold]{supp_txt}{nm_txt}"
-        )
-
-    def rules(
-        self,
-        turn_index: int,
-        before: Dict[str, Any],
-        after: Dict[str, Any],
-        delta_trust: int,
-        delta_patience: int,
-        private_note: str,
-        forced_exit: bool = False,
-        forced_line: Optional[str] = None,
-        closing_complete: bool = False,
-        streaks: Optional[Dict[str, int]] = None,
-    ) -> None:
+    def state(self, turn_index: int, state: CallState, yes_allowed: bool, private_note: str) -> None:
+        """What was decided before they spoke."""
         if not self.enabled:
             return
         self._emit(
-            "rules",
-            {
-                "before": before,
-                "after": after,
-                "delta_trust": delta_trust,
-                "delta_patience": delta_patience,
-                "private_note": private_note,
-                "forced_exit": forced_exit,
-                "forced_line": forced_line,
-                "closing_complete": closing_complete,
-                "streaks": dict(streaks or {}),
-            },
+            "state",
+            {"state": state.to_dict(), "yes_allowed": yes_allowed, "private_note": private_note},
             turn_index=turn_index,
         )
-        dt_color = "green" if delta_trust > 0 else ("red" if delta_trust < 0 else "dim")
-        dp_color = "green" if delta_patience > 0 else ("red" if delta_patience < 0 else "dim")
-        extra = ""
-        if forced_exit:
-            extra = "  [bold red]FORCED EXIT[/bold red]"
-        elif closing_complete:
-            extra = "  [bold green]DEAL CLOSING COMPLETE[/bold green]"
-        elif after.get("phase") == "CLOSING_FINAL_REPLY":
-            extra = f"  [bold green]DEAL STRUCK: {after.get('agreed_deal')}[/bold green]"
-
+        verdict = "[green]may say yes[/green]" if yes_allowed else "[yellow]not yet[/yellow]"
         self._print(
-            f"  [bold yellow][RULES][/bold yellow]  "
-            f"trust {before['trust']}→{after['trust']} ([{dt_color}]{delta_trust:+d}[/{dt_color}])  "
-            f"patience {before['patience']}→{after['patience']} ([{dp_color}]{delta_patience:+d}[/{dp_color}])  "
-            f"limit={after['limit']}  offer={after['current_offer']}  secret={after['secret_state']}{extra}"
-        )
-
-    def guard_rewrite(
-        self,
-        turn_index: int,
-        original: str,
-        rewritten: str,
-        reason: str,
-        bad_value: Optional[str] = None,
-    ) -> None:
-        if not self.enabled:
-            return
-        self._emit(
-            "guard",
-            {
-                "original": original,
-                "rewritten": rewritten,
-                "reason": reason,
-                "bad_value": bad_value,
-            },
-            turn_index=turn_index,
-        )
-        self._print(
-            f"  [bold red][GUARD][/bold red]  BLOCKED ({reason}: {bad_value})\n"
-            f"           [dim]orig:[/dim] {original}\n"
-            f"           [dim]safe:[/dim] {rewritten}"
+            f"  [bold yellow][STATE][/bold yellow]  {verdict}  pushed={state.pushed_back} "
+            f"brush-off={state.brush_off_tried} moved={len(state.moved_by)} {state.temperature} hurt={state.hurt_count}"
         )
 
     def llm_reply(
-        self,
-        turn_index: int,
-        npc_raw: str,
-        first_sentence_ms: Optional[int],
-        clue_dropped: bool,
-        rewrites: int = 0,
+        self, turn_index: int, npc_raw: str, first_sentence_ms: Optional[int], interrupted: bool = False
     ) -> None:
         if not self.enabled:
             return
         self._emit(
             "llm_reply",
-            {
-                "npc_raw": npc_raw,
-                "first_sentence_ms": first_sentence_ms,
-                "clue_dropped": clue_dropped,
-                "guard_rewrites": rewrites,
-            },
+            {"npc_raw": npc_raw, "first_sentence_ms": first_sentence_ms, "interrupted": interrupted},
             turn_index=turn_index,
         )
-        fs_txt = f"{first_sentence_ms}ms" if first_sentence_ms is not None else "-"
-        clue_txt = "  [bold cyan]CLUE DROPPED[/bold cyan]" if clue_dropped else ""
-        rw_txt = f"  [red]rewrites={rewrites}[/red]" if rewrites else ""
+        cut = "  [red](cut off, this is what was heard)[/red]" if interrupted else ""
         self._print(
-            f"  [bold green][LLM][/bold green]    first_sent={fs_txt}{clue_txt}{rw_txt}\n"
-            f"           \"{npc_raw}\""
+            f"  [bold green][LLM][/bold green]    first_sent={first_sentence_ms}ms{cut}\n"
+            f"           \"{escape(npc_raw)}\""
         )
 
-    def tool_call(
-        self,
-        turn_index: Optional[int],
-        name: str,
-        args: Dict[str, Any],
-        accepted: bool,
-        message: str,
-    ) -> None:
-        if not self.enabled:
-            return
-        self._emit(
-            "guard" if not accepted else "timer",
-            {
-                "name": f"tool:{name}",
-                "detail": f"accepted={accepted} args={args} msg={message}",
-                "original": f"{name}({args})",
-                "rewritten": message,
-                "reason": f"tool_{name}_blocked",
-                "bad_value": str(args),
-            },
-            turn_index=turn_index,
-        )
-        color = "green" if accepted else "red"
-        self._print(
-            f"  [bold {color}][TOOL][/bold {color}]   {name}({args}) → [{color}]{'OK' if accepted else 'BLOCKED'}[/{color}] {message}"
-        )
+    def tool_call(self, turn_index: Optional[int], name: str, accepted: bool = True) -> None:
+        detail = "" if accepted else "ignored, the player talked over it"
+        self.timer_event(f"tool:{name}", f"turn {turn_index} {detail}".strip())
 
     def tts_speak(self, turn_index: int, speaker: str, turn_e2e_ms: int, lang: str = "en-IN") -> None:
         if not self.enabled:
@@ -356,33 +203,25 @@ class DevTracer:
             f"user_end→speak=[bold {e2e_color}]{turn_e2e_ms}ms[/bold {e2e_color}]"
         )
 
-    def thought(
-        self,
-        turn_index: int,
-        thought_raw: Optional[Dict[str, str]],
-        user_roman: str,
-        npc_roman: str,
-        latency_ms: int,
-    ) -> None:
+    def thought(self, turn: TurnRecord, state: CallState) -> None:
         if not self.enabled:
             return
+        ev = turn.eval
         self._emit(
             "thought",
             {
-                "latency_ms": latency_ms,
-                "thought_raw": thought_raw,
-                "user_roman": user_roman,
-                "npc_roman": npc_roman,
+                "latency_ms": turn.thought_ms,
+                "status": turn.eval_status,
+                "eval": ev.to_dict() if ev else None,
+                "held_silence": turn.held_silence,
+                "user_roman": turn.user_roman,
+                "npc_roman": turn.npc_roman,
+                "state_after": state.to_dict(),
             },
-            turn_index=turn_index,
+            turn_index=turn.turn_index,
         )
-        if thought_raw:
-            chain = f"{thought_raw.get('heard', '')} → {thought_raw.get('means', '')} → {thought_raw.get('decided', '')}"
-        else:
-            chain = "(none)"
-        self._print(
-            f"  [dim][BG T{turn_index}][/dim]  thought({latency_ms}ms): [italic]{chain}[/italic]"
-        )
+        chain = f"{ev.heard} → {ev.means} → {ev.decided}  ({ev.mood}, {ev.impact})" if ev else "(none)"
+        self._print(f"  [dim][BG T{turn.turn_index}][/dim]  thought({turn.thought_ms}ms): [italic]{escape(chain)}[/italic]")
 
     def timer_event(self, name: str, detail: str = "") -> None:
         if not self.enabled:
@@ -390,31 +229,29 @@ class DevTracer:
         self._emit("timer", {"name": name, "detail": detail})
         self._print(f"  [dim][TIMER]  {name}{' · ' + detail if detail else ''}[/dim]")
 
-    def call_end(self, session: CallSession, result: Dict[str, Any], reason: str) -> None:
+    def call_end(self, session: CallSession, reason: str, outcome_ms: int) -> None:
         if not self.enabled:
             return
-        payload = {
-            "reason": reason,
-            "result": result,
-            "duration_seconds": session.duration_seconds,
-            "final_state": {
-                "trust": session.trust,
-                "patience": session.patience,
-                "limit": format_limit_display(session.scenario_id, session.limit),
-                "current_offer": format_limit_display(session.scenario_id, session.current_offer),
-                "secret_state": session.secret_state,
-                "agreed_deal": session.agreed_deal,
+        result = session.result_payload or {}
+        state = session.state
+        self._emit(
+            "call_end",
+            {
+                "reason": reason,
+                "result": result,
+                "outcome_ms": outcome_ms,
+                "outcome_fallback_used": session.outcome_fallback_used,
+                "duration_seconds": session.duration_seconds,
+                "final_state": state.to_dict(),
             },
-        }
-        self._emit("call_end", payload)
-        color = result.get("color", "red")
-        style = "green" if color == "green" else ("yellow" if color == "amber" else "red")
+        )
+        style = {"green": "green", "amber": "yellow"}.get(str(result.get("color")), "red")
         self._print(
             Panel(
-                f"[bold {style}]{result.get('headline')}[/bold {style}]  "
-                f"({result.get('outcome')}, {session.duration_seconds}s, reason={reason})\n"
-                f"final trust={session.trust} patience={session.patience} "
-                f"secret={session.secret_state} wait_faces={result.get('wait_faces')}",
+                f"[bold {style}]{escape(str(result.get('headline')))}[/bold {style}]  "
+                f"({result.get('outcome')}, {session.duration_seconds}s, {reason}, {outcome_ms}ms)\n"
+                f"agreed={escape(str(state.agreed))} refused={escape(str(state.refused))} "
+                f"wait_faces={result.get('wait_faces')}",
                 title="CALL ENDED",
                 border_style=style,
                 expand=False,
@@ -450,7 +287,7 @@ class DevTracer:
         ]
         for m in moments:
             lines.append(
-                f"  · T{m['turn_index']} [{m['mark'].upper()}] \"{m['player_quote']}\" → {' / '.join(m['thoughts'])}"
+                f"  · T{m['turn_index']} {m['mark'].upper()} \"{escape(m['player_quote'])}\" → {escape(' / '.join(m['thoughts']))}"
             )
         if not moments:
             lines.append("  · (no moments)")

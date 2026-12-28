@@ -1,110 +1,121 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import type { ScenarioId, TrickId } from "@/lib/scenarios";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { TrickId } from "@/lib/characters";
 
 export type ScreenName =
   | "WELCOME"
-  | "CHARACTER_PICK"
-  | "CHARACTER_SWITCH"
+  | "PROFILE_NAME"
+  | "PROFILE_AVATAR"
+  | "PROFILE_EDIT"
   | "HOME"
   | "TRICKS_CAROUSEL"
-  | "CHAT"
+  | "TRICK_SINGLE"
+  | "CREATE_CALL"
+  | "CREATE_REVIEW"
+  | "CREATE_DETAILS"
+  | "CREATE_EDIT"
+  | "COUNTDOWN"
   | "CALL"
-  | "CHAT_IN_CALL"
   | "RESULT"
-  | "RESULT_SHORT"
   | "WAIT_REACT"
   | "WAIT_FAILED"
-  | "DEBRIEF"
-  | "TRICK_SINGLE";
+  | "DEBRIEF";
 
 export interface NavState {
   screen: ScreenName;
-  scenarioId: ScenarioId;
+  personId?: string;
   trickId?: TrickId;
+  /** Which call a result belongs to, so Back never shows an older one's page with newer content. */
+  callNo?: number;
 }
 
-const INITIAL_NAV: NavState = {
-  screen: "WELCOME",
-  scenarioId: "raise",
-};
+type Entry = NavState & { depth: number };
+
+const FIRST: Entry = { screen: "WELCOME", depth: 0 };
+
+/** Next.js keeps its own marks on every history entry, and reloads the page if they are missing. */
+const withNextMarks = (entry: Entry) => ({
+  ...window.history.state,
+  personId: undefined,
+  trickId: undefined,
+  callNo: undefined,
+  ...entry,
+});
 
 /**
- * History-API backed navigation controller (Spec §7.1).
- * Hardware Back moves safely between screens (`CHAT_IN_CALL <-> CALL`, `TRICK_SINGLE -> DEBRIEF -> RESULT`,
- * `CHAT / TRICKS -> HOME`) without unmounting the root page or dropping WebRTC calls.
+ * Screens on top of the browser's history, so the phone's Back button works and never drops a call.
+ * - `onBack` runs first. Return true if the screen dealt with Back itself (a sheet, a live call).
+ * - `canShow` says if an older entry still makes sense. If not, Back goes Home.
  */
-export function useNavStack(isCallActive: boolean) {
-  const [nav, setNav] = useState<NavState>(INITIAL_NAV);
+export function useNavStack(options: { onBack: (current: NavState) => boolean; canShow: (target: NavState) => boolean }) {
+  const [nav, setNav] = useState<Entry>(FIRST);
+  const navRef = useRef<Entry>(FIRST);
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+  const homeDepthRef = useRef<number | null>(null);
+  const ownMoveRef = useRef(false); // we moved through history ourselves, so don't ask `onBack`
 
-  const navigate = useCallback((next: NavState, options?: { replace?: boolean }) => {
-    setNav(next);
-    if (typeof window === "undefined") return;
-    try {
-      if (options?.replace) {
-        window.history.replaceState(next, "");
-      } else {
-        window.history.pushState(next, "");
-      }
-    } catch {
-      // Ignore History API restrictions
-    }
+  const show = useCallback((entry: Entry) => {
+    if (entry.screen === "HOME") homeDepthRef.current = entry.depth;
+    navRef.current = entry;
+    setNav(entry);
   }, []);
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      if (!window.history.state) {
-        window.history.replaceState(INITIAL_NAV, "");
-      }
-    } catch {
-      // Ignore
-    }
+  const navigate = useCallback(
+    (next: NavState, { replace = false }: { replace?: boolean } = {}) => {
+      const entry: Entry = { ...next, depth: navRef.current.depth + (replace ? 0 : 1) };
+      if (replace) window.history.replaceState(withNextMarks(entry), "");
+      else window.history.pushState(withNextMarks(entry), "");
+      show(entry);
+    },
+    [show]
+  );
+
+  /** The same as the phone's Back button, but without asking the screen first. */
+  const back = useCallback(() => {
+    if (navRef.current.depth === 0) return;
+    ownMoveRef.current = true;
+    window.history.back();
   }, []);
 
+  const goHome = useCallback(() => {
+    const home = homeDepthRef.current;
+    const from = navRef.current.depth;
+    if (home === null || home >= from) {
+      navigate({ screen: "HOME" }, { replace: true });
+      return;
+    }
+    show({ screen: "HOME", depth: home });
+    ownMoveRef.current = true;
+    window.history.go(home - from);
+  }, [navigate, show]);
+
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    window.history.replaceState(withNextMarks(FIRST), "");
     const onPopState = (ev: PopStateEvent) => {
-      const target = ev.state as NavState | null;
-      if (isCallActive) {
-        // Hardware Back during an active call toggles between CHAT_IN_CALL and CALL; NEVER drops the call!
-        setNav((prev) => {
-          const next: NavState =
-            prev.screen === "CHAT_IN_CALL"
-              ? { screen: "CALL", scenarioId: prev.scenarioId }
-              : { screen: "CALL", scenarioId: prev.scenarioId };
-          try {
-            window.history.pushState(next, "");
-          } catch {
-            // Ignore
-          }
-          return next;
-        });
+      const own = ownMoveRef.current;
+      ownMoveRef.current = false;
+      const current = navRef.current;
+      const target = (ev.state as Entry | null)?.screen ? (ev.state as Entry) : FIRST;
+
+      if (!own && optionsRef.current.onBack(current)) {
+        // Stay here: put this screen back on top of where Back just went.
+        const entry = { ...current, depth: target.depth + 1 };
+        window.history.pushState(withNextMarks(entry), "");
+        show(entry);
         return;
       }
-
-      if (target && target.screen) {
-        setNav(target);
-      } else {
-        setNav((prev) => {
-          if (prev.screen === "TRICK_SINGLE") return { screen: "DEBRIEF", scenarioId: prev.scenarioId };
-          if (prev.screen === "DEBRIEF") return { screen: "RESULT", scenarioId: prev.scenarioId };
-          if (
-            prev.screen === "CHAT" ||
-            prev.screen === "TRICKS_CAROUSEL" ||
-            prev.screen === "CHARACTER_SWITCH"
-          ) {
-            return { screen: "HOME", scenarioId: prev.scenarioId };
-          }
-          return prev;
-        });
+      if (optionsRef.current.canShow(target)) {
+        show(target);
+        return;
       }
+      navRef.current = target;
+      goHome();
     };
-
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [isCallActive]);
+  }, [goHome, show]);
 
-  return { nav, navigate };
+  return { nav: nav as NavState, navigate, back, goHome };
 }

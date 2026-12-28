@@ -1,0 +1,262 @@
+"""The voice agent around the LLM: goodbyes, results, timers, saved files."""
+from __future__ import annotations
+
+import asyncio
+import json
+from io import StringIO
+from types import SimpleNamespace
+
+import pytest
+from rich.console import Console
+
+from agent import main as agent_main
+from agent.config import load_life_facts, load_settings
+from agent.guard import clean_roman_text, fallback_romanize, has_devanagari
+from agent.rtc_utils import hold_first_sentence
+from agent.session import ReplySegment
+from agent.store import SessionStore, route_public_get
+from agent.telemetry import TelemetryClient
+from agent.timers import CallTimers
+from agent.trace import DevTracer
+from tools.inspector import list_sessions, route_inspector_api
+
+from .helpers import SID, exchange, make_call
+
+
+@pytest.fixture
+def settings():
+    return load_settings()
+
+
+class FakeThoughts:
+    async def transliterate_to_roman(self, text):
+        return fallback_romanize(text)
+
+    async def evaluate_turn(self, call, turn):
+        turn.eval_status = "failed"
+        return True
+
+
+@pytest.fixture
+def rig(monkeypatch, tmp_path, settings):
+    sent = []
+
+    async def fake_rpc(_room, method, payload):
+        sent.append((method, payload))
+        return True
+
+    async def outcome(call, _settings, **_kw):
+        return {"outcome": call.test_outcome, "color": "green", "headline": "Meera will pitch 20%."}, False
+
+    async def moments(call, _settings, **_kw):
+        return {"selected": {1: ["a", "b", "c"]}, "next_time_trick": "label"}, False
+
+    monkeypatch.setattr(agent_main, "send_rpc", fake_rpc)
+    monkeypatch.setattr(agent_main, "judge_outcome", outcome)
+    monkeypatch.setattr(agent_main, "select_moments", moments)
+    call = make_call()
+    call.test_outcome = "strong"
+    agent = agent_main.CallbackVoiceAgent(
+        ctx=SimpleNamespace(room=None),
+        call=call,
+        settings=settings,
+        voice=SimpleNamespace(speaker="x", lang="en-IN"),
+        thoughts=FakeThoughts(),
+        store=SessionStore(tmp_path),
+        telemetry=TelemetryClient(api_key=None),
+        tracer=DevTracer(SID, tmp_path, enabled=False),
+    )
+
+    async def done():
+        return None
+
+    fake_session = SimpleNamespace(
+        interrupt=lambda force=False: asyncio.ensure_future(done()),
+        input=SimpleNamespace(set_audio_enabled=lambda _e: None),
+    )
+    monkeypatch.setattr(agent_main.CallbackVoiceAgent, "session", property(lambda _self: fake_session))
+    return SimpleNamespace(agent=agent, call=call, sent=sent, store=agent.store)
+
+
+async def drain(agent):
+    while agent._tasks:
+        await asyncio.gather(*list(agent._tasks), return_exceptions=True)
+
+
+def context(interrupted=False):
+    def disallow():
+        if interrupted:
+            raise RuntimeError
+
+    async def playout():
+        return None
+
+    return SimpleNamespace(disallow_interruptions=disallow, wait_for_playout=playout)
+
+
+@pytest.mark.asyncio
+async def test_result_then_debrief_and_only_public_data_is_served(rig):
+    exchange(rig.call, "I want 20%", "Okay, Monday.")
+    await rig.agent.finish_call("player_ended")
+    await rig.agent.finish_call("disconnected")  # a second end changes nothing
+    assert [m for m, _ in rig.sent] == ["call_ending", "call_ended", "debrief_ready"]
+    ended = rig.sent[1][1]
+    assert set(ended) == {"outcome", "color", "headline", "durationSec", "debriefEligible", "waitFaces"}
+    assert rig.sent[2][1]["nextTimeTrick"] is None
+    status, public = route_public_get(rig.store, f"/sessions/{SID}")
+    assert status == 200 and public["status"] == "debrief_ready"
+    assert "worry" not in json.dumps(public) and "turns" not in public
+
+
+@pytest.mark.asyncio
+async def test_too_little_has_no_debrief(rig):
+    rig.call.test_outcome = "too_little"
+    await rig.agent.finish_call("player_ended")
+    await drain(rig.agent)
+    assert [m for m, _ in rig.sent] == ["call_ending", "call_ended"] and rig.sent[1][1]["debriefEligible"] is False
+
+
+@pytest.mark.asyncio
+async def test_end_call_after_a_spoken_goodbye(rig):
+    turn = rig.call.add_player_text("Bye Meera")
+    turn.segments.append(ReplySegment(generated="Bye, take care."))
+    rig.agent.replying_to = turn
+    assert await rig.agent.tool_end_call(context()) is None
+    await drain(rig.agent)
+    assert rig.call.end_reason == "character_ended"
+    assert rig.call.transcript[-1]["text"] == "Bye, take care."
+
+
+@pytest.mark.asyncio
+async def test_end_call_without_a_goodbye_asks_for_one(rig):
+    rig.agent.replying_to = rig.call.add_player_text("Bye Meera")
+    assert "goodbye" in await rig.agent.tool_end_call(context())
+    assert not rig.agent._ended
+    rig.agent.on_reply_heard("Bye!", interrupted=False)
+    await drain(rig.agent)
+    assert rig.agent._ended
+
+
+@pytest.mark.asyncio
+async def test_talking_over_the_goodbye_keeps_the_call_going(rig):
+    rig.agent.replying_to = rig.call.add_player_text("Okay")
+    assert await rig.agent.tool_end_call(context(interrupted=True)) is None
+    await drain(rig.agent)
+    assert not rig.agent._ending and not rig.agent._ended
+
+
+@pytest.mark.asyncio
+async def test_language_is_known_before_the_voice_starts():
+    async def chunks():
+        for c in ("ठीक ", "है। ", "Let me ", "see."):
+            yield c
+
+    first, rest = await hold_first_sentence(chunks())
+    assert has_devanagari(first)
+    assert "".join([c async for c in rest]) == "ठीक है। Let me see."
+
+
+# -- timers -----------------------------------------------------------------
+
+
+def make_timers(call, settings, events):
+    def note(name):
+        async def fn(*args):
+            events.append((name, *args))
+
+        return fn
+
+    return CallTimers(
+        call,
+        settings,
+        send_no_sound_fn=note("no_sound"),
+        on_mic_check=note("mic_check"),
+        on_silence_step=note("step"),
+        on_silence_goodbye=note("goodbye"),
+        on_disconnect_timeout=note("lost"),
+    )
+
+
+@pytest.mark.asyncio
+async def test_silence_steps_end_in_one_goodbye(settings):
+    for k in ("mic_check", "check_in", "second_check", "goodbye"):
+        setattr(settings.silence, k, 0.0)
+    events = []
+    timers = make_timers(make_call(), settings, events)
+    timers._heard_player = True
+    for _ in range(5):
+        timers.on_agent_listening()
+        await asyncio.sleep(0.01)
+    assert events == [("step", 1), ("step", 2), ("goodbye",)]
+
+
+@pytest.mark.asyncio
+async def test_mic_check_and_speaking_starts_over(settings):
+    settings.silence.mic_check = 0.0
+    events = []
+    timers = make_timers(make_call(), settings, events)
+    timers.on_agent_listening()
+    await asyncio.sleep(0.01)
+    assert events == [("no_sound", True), ("mic_check",)]
+    await timers.on_user_started_speaking()
+    assert events[-1] == ("no_sound", False) and timers._quiet_steps == 0
+
+
+@pytest.mark.asyncio
+async def test_twenty_minutes_is_a_nudge_not_a_cut_off(settings):
+    settings.call.wrap_up_after_seconds = 0
+    call, events = make_call(), []
+    timers = make_timers(call, settings, events)
+    timers.start_call_clock()
+    await asyncio.sleep(1.1)
+    assert call.wrap_up_due and events == [] and not call.ended
+    turn = call.add_player_text("one more thing")
+    assert "Wrap it up naturally" in agent_main.private_note(call, turn)
+    timers.cancel_all()
+
+
+# -- config and text --------------------------------------------------------
+
+
+def test_life_facts_come_from_their_own_file():
+    facts = load_life_facts()
+    assert set(facts) == {"meera", "papa", "rajesh"}
+    assert make_call("rajesh").sheet.life_facts == facts["rajesh"]
+
+
+def test_english_letters_only():
+    assert not has_devanagari(fallback_romanize("आपको मेरी चिंता हो रही है ना?"))
+    assert clean_roman_text("paapa paid Rs. 47,000") == "Papa paid ₹47,000"
+
+
+# -- trace and inspector ----------------------------------------------------
+
+
+def test_trace_reaches_the_inspector_but_never_the_public_store(tmp_path, settings):
+    buf = StringIO()
+    tracer = DevTracer(SID, tmp_path, enabled=True, console=Console(file=buf, force_terminal=False, width=200))
+    call = make_call()
+    turn = exchange(call, "I want 20% [really]", "Maybe next quarter.", pushed_back=True, brush_off=True)
+    call.result_payload = {"outcome": "partial", "color": "amber", "headline": "Meera said later."}
+    call.outcome = "partial"
+    tracer.call_start(call, settings, speaker="voice", connect_wait_ms=100)
+    tracer.stt(1, turn.user_raw, 3.2)
+    tracer.state(1, call.state, False, "note")
+    tracer.llm_reply(1, turn.npc_raw, 700)
+    tracer.tts_speak(1, "voice", 1400)
+    tracer.thought(turn, call.state)
+    tracer.call_end(call, "player_ended", 3000)
+    tracer.creator_done("complete", {"character": {"name": "Neha", "sealedSheet": "secret"}}, 10)
+    out = buf.getvalue()
+    for marker in ("CALL STARTED", "[STT]", "[really]", "[STATE]", "[LLM]", "[TTS]", "[BG T1]", "CALL ENDED"):
+        assert marker in out, marker
+    assert "secret" not in out
+    assert route_public_get(SessionStore(tmp_path), f"/sessions/{SID}.events.jsonl")[0] == 400
+    assert list_sessions(tmp_path)[0]["session_id"] == SID
+    status, _, body = route_inspector_api(tmp_path, f"/api/sessions/{SID}")
+    assert status == 200 and len(json.loads(body)["events"]) == 8
+
+
+def test_trace_off_writes_nothing(tmp_path, settings):
+    DevTracer(SID, tmp_path, enabled=False).stt(1, "hello")
+    assert not list(tmp_path.iterdir())

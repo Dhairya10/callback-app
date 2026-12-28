@@ -6,7 +6,7 @@ requires-python = ">=3.11,<3.13"
 dependencies = [
     "livekit-agents[sarvam,openai]>=1.9.7,<2",
     "sarvamai>=0.1.25",
-    "google-genai>=3.2.0",
+    "cryptography>=43.0.0",
     "openai>=3.76.1",
     "posthog>=3.7.0",
     "pyyaml>=6.0.2",

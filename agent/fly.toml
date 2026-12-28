@@ -18,7 +18,7 @@ primary_region = "sin"
 
 # Intentionally NO public [http_service]:
 # - LiveKit worker connects outbound to LiveKit Cloud `ap-south` and serves internal health on :8081
-# - Private debrief reader binds [::]:8082, reachable ONLY by `web` over http://sarvam-agent.internal:8082
+# - Private server (saved results, character edits) binds [::]:8082, reachable ONLY by `web` over http://sarvam-agent.internal:8082
 
 [processes]
   app = "uv run --project agent python -m agent.main start"

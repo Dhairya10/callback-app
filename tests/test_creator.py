@@ -1,0 +1,246 @@
+from __future__ import annotations
+
+import json
+import random
+
+import pytest
+
+from agent import creator
+from agent.config import (
+    FACE_IDS,
+    HIDDEN_TEXT_FIELDS,
+    PlayerProfile,
+    build_character_system_prompt,
+    custom_character_sheet,
+    load_settings,
+)
+from agent.guard import has_devanagari
+from agent.sealing import open_sheet, seal_sheet
+from agent.store import SessionStore, route_public_get
+
+from .helpers import SID, says
+
+HIDDEN = {k: f"value for {k}" for k in HIDDEN_TEXT_FIELDS} | {"life_facts": ["a", "b", "c"]}
+INTAKE = [
+    {"who": "app", "text": creator.OPENING_LINE},
+    {"who": "you", "text": "Neha, she's on my team. She laughs things off and says yaar a lot"},
+]
+GOOD = {
+    "about_someone": True,
+    "name": "Neha",
+    "role_label": "teammate",
+    "home_line": "Loves a joke, takes the credit",
+    "description": "Neha is on your team. She laughs things off.",
+    "gender": "woman",
+    "age": "unclear",
+    "hidden_sheet": HIDDEN,
+}
+
+
+@pytest.fixture(autouse=True)
+def secret(monkeypatch, tmp_path):
+    monkeypatch.setenv("SHEET_SECRET", "test-secret")
+    monkeypatch.setenv("SESSION_LOG_DIR", str(tmp_path))
+
+
+@pytest.fixture
+def settings():
+    return load_settings()
+
+
+# -- faces ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("gender", ["woman", "man"])
+@pytest.mark.parametrize("age,suffix", [("young", "young"), ("middle-aged", "middle"), ("older", "older")])
+def test_clear_gender_and_age_pick_the_exact_face(gender, age, suffix):
+    assert creator.pick_avatar_face(gender, age, list(FACE_IDS)) == f"{gender}_{suffix}"
+
+
+def test_unclear_age_skips_used_faces():
+    for seed in range(20):
+        assert creator.pick_avatar_face("man", "unclear", ["man_young", "man_older"], random.Random(seed)) == "man_middle"
+    assert creator.pick_avatar_face("man", "unclear", list(FACE_IDS)).startswith("man_")
+
+
+def test_unclear_gender_uses_all_faces():
+    seen = {creator.pick_avatar_face("unclear", "unclear", [], random.Random(s)) for s in range(200)}
+    assert seen == set(FACE_IDS)
+    assert creator.pick_avatar_face("unclear", "older").endswith("_older")
+
+
+# -- sealing ----------------------------------------------------------------
+
+
+def test_sealed_sheet_roundtrip(monkeypatch):
+    sealed = seal_sheet(HIDDEN)
+    assert "worry" not in sealed and open_sheet(sealed) == HIDDEN
+    assert open_sheet(sealed[:-4] + "AAAA") is None
+    assert open_sheet(None) is None
+    monkeypatch.setenv("SHEET_SECRET", "another")
+    assert open_sheet(sealed) is None
+
+
+def test_a_local_key_is_made_once(monkeypatch):
+    monkeypatch.delenv("SHEET_SECRET")
+    assert open_sheet(seal_sheet(HIDDEN)) == HIDDEN
+
+
+# -- creating ---------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_create_character(settings):
+    result = await creator.synthesize_character(settings, INTAKE, [], caller=says(GOOD))
+    c = result["character"]
+    assert c["contactTitle"] == "Neha (Teammate)" and len(c["homeLine"]) <= 32
+    assert c["faceId"].startswith("woman_") and c["id"].startswith("custom_")
+    assert open_sheet(c["sealedSheet"]) == HIDDEN
+    assert "value for" not in json.dumps({**c, "sealedSheet": ""})
+
+
+@pytest.mark.asyncio
+async def test_no_name_uses_the_role_then_no_name_yet(settings):
+    r = await creator.synthesize_character(settings, INTAKE, [], caller=says({**GOOD, "name": ""}))
+    assert (r["character"]["name"], r["character"]["contactTitle"]) == ("Teammate", "Teammate")
+    r = await creator.synthesize_character(settings, INTAKE, [], caller=says({**GOOD, "name": "", "role_label": ""}))
+    assert r["character"]["name"] == "No name yet"
+
+
+@pytest.mark.asyncio
+async def test_long_and_hindi_text_is_cleaned(settings):
+    r = await creator.synthesize_character(
+        settings,
+        INTAKE,
+        [],
+        caller=says({**GOOD, "home_line": "Always friendly and warm but somehow never there", "description": "वो हंसती है"}),
+    )
+    assert len(r["character"]["homeLine"]) <= 32 and not r["character"]["homeLine"].endswith(("but", "and"))
+    assert not has_devanagari(r["character"]["description"])
+
+
+@pytest.mark.asyncio
+async def test_nothing_said_is_empty_without_an_llm_call(settings):
+    boom = says(AssertionError("no LLM call"))
+    assert await creator.synthesize_character(settings, INTAKE[:1], [], caller=boom) == {"empty": True}
+    assert await creator.synthesize_character(settings, INTAKE, [], caller=says({"about_someone": False})) == {"empty": True}
+
+
+@pytest.mark.asyncio
+async def test_failed_creation_keeps_the_conversation_for_try_again(settings, tmp_path):
+    store = SessionStore(tmp_path)
+    assert await creator.create_and_save(store, settings, SID, INTAKE, [], caller=says(RuntimeError("down"))) == {"failed": True}
+    status, public = route_public_get(store, f"/sessions/{SID}")
+    assert status == 200 and public["status"] == "failed" and "intake" not in public
+
+    again = await creator.retry_creation(store, settings, SID, caller=says(GOOD))
+    assert again["character"]["name"] == "Neha"
+    # A second tap must not make a second Neha.
+    same = await creator.retry_creation(store, settings, SID, caller=says(AssertionError("no LLM call")))
+    assert same["character"]["id"] == again["character"]["id"]
+    assert await creator.retry_creation(store, settings, "sess_01ARZ3NDEKTSV4RRFFQ69G5FAA") is None
+
+
+def make_agent(settings, tmp_path):
+    from types import SimpleNamespace
+
+    from agent.trace import DevTracer
+
+    return creator.CreatorVoiceAgent(
+        ctx=SimpleNamespace(room=SimpleNamespace(remote_participants={})),
+        settings=settings,
+        player=PlayerProfile("Priya", "woman"),
+        session_id=SID,
+        used_face_ids=[],
+        voice=None,
+        text_svc=None,
+        store=SessionStore(tmp_path),
+        tracer=DevTracer(SID, tmp_path, enabled=False),
+    )
+
+
+@pytest.mark.asyncio
+async def test_ending_mid_sentence_keeps_the_half_sentence(settings, tmp_path):
+    agent = make_agent(settings, tmp_path)
+    agent.on_partial("She's my landlord", is_final=True)
+    agent.on_partial("and she never", is_final=False)
+    assert agent._full_intake() == [{"who": "you", "text": "She's my landlord and she never"}]
+    agent._clear_partial()
+    assert agent._full_intake() == []
+
+
+# -- editing ----------------------------------------------------------------
+
+
+def edit(**over):
+    return {
+        "faceId": "woman_young",
+        "oldDescription": "She jokes. She is always late.",
+        "newDescription": "She jokes. She shouts when pushed.",
+        "homeLine": "Loves a joke",
+        "intake": INTAKE,
+        "sealedSheet": seal_sheet(HIDDEN),
+        **over,
+    }
+
+
+@pytest.mark.asyncio
+async def test_same_text_makes_no_llm_call(settings):
+    body = edit(newDescription="She jokes. She is always late.")
+    out = await creator.resynthesize_character(settings, body, caller=says(AssertionError("no LLM call")))
+    assert out == {"homeLine": None, "sealedSheet": body["sealedSheet"]}
+
+
+@pytest.mark.asyncio
+async def test_edit_changes_only_what_it_affects(settings):
+    seen = []
+    llm = says({"changed": {"when_pushed": "You shout.", "made_up": "x", "worry_underneath": ""}, "home_line": None}, seen)
+    out = await creator.resynthesize_character(settings, edit(), caller=llm)
+    new = open_sheet(out["sealedSheet"])
+    assert new["when_pushed"] == "You shout."
+    assert {k: v for k, v in new.items() if k != "when_pushed"} == {k: v for k, v in HIDDEN.items() if k != "when_pushed"}
+    assert out["homeLine"] is None
+    prompt, payload = seen[0]
+    assert "never bring it back from the conversation" in prompt
+    assert {"old_text", "new_text", "conversation", "hidden_sheet"} <= set(json.loads(payload))
+
+
+@pytest.mark.asyncio
+async def test_failed_edit_returns_nothing(settings):
+    assert await creator.resynthesize_character(settings, edit(), caller=says(RuntimeError("down"))) is None
+
+
+@pytest.mark.asyncio
+async def test_sheet_sealed_with_an_old_key_is_written_again(settings):
+    out = await creator.resynthesize_character(settings, edit(sealedSheet="v1.broken"), caller=says(GOOD))
+    assert open_sheet(out["sealedSheet"]) == HIDDEN
+
+
+# -- on the call ------------------------------------------------------------
+
+
+def test_name_and_gender_come_from_what_was_saved(settings):
+    custom = {"id": "custom_1", "name": "Neha", "roleLabel": "Teammate", "faceId": "woman_young", "description": "Jokes."}
+    she = custom_character_sheet(custom, HIDDEN)
+    he = custom_character_sheet({**custom, "name": "Nikhil", "faceId": "man_older"}, HIDDEN)
+    assert "You are a woman" in build_character_system_prompt(she, PlayerProfile("Priya", "none"))
+    assert "You are a man" in build_character_system_prompt(he, PlayerProfile("Priya", "none"))
+    assert she.worry_underneath == he.worry_underneath
+    assert settings.voices.speaker_for(she) != settings.voices.speaker_for(he)
+    assert custom_character_sheet(custom, None).what_moves_them  # still playable without the hidden part
+
+
+def test_every_voice_works_and_the_friend_has_their_own(settings):
+    from livekit.plugins.sarvam.tts import MODEL_SPEAKER_COMPATIBILITY
+
+    v = settings.voices
+    everyone = [*v.built_in.values(), *v.avatars.values()]
+    known = MODEL_SPEAKER_COMPATIBILITY[v.model]["all"]
+    assert all(s in known for s in [v.creator, *everyone])
+    assert v.creator not in everyone and len(set(everyone)) == len(everyone)
+
+
+def test_interview_rules_are_in_the_prompt(settings):
+    text = creator.creator_instructions(PlayerProfile("Priya", "woman"), settings.creator.max_questions)
+    for must in (creator.OPENING_LINE, "Save that for the call with", "at most 6 questions", "Whether it is a man or a woman"):
+        assert must in text

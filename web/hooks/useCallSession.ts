@@ -1,644 +1,405 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Room, RoomEvent } from "livekit-client";
 import {
-  ConnectionState,
-  Room,
-  RoomEvent,
-  Track,
-  type RemoteTrack,
-  type RpcInvocationData,
-} from "livekit-client";
-import {
-  SCENARIOS,
+  TRICKS_BY_ID,
+  spokenName,
   type CallResultPayload,
-  type CharacterId,
+  type CustomCharacter,
+  type DebriefMoment,
   type DebriefPayload,
   type FaceExpression,
-  type ScenarioId,
-} from "@/lib/scenarios";
+  type Person,
+  type PlayerProfile,
+  type TrickId,
+} from "@/lib/characters";
 import { getDistinctId, trackEvent } from "@/lib/telemetry";
+import {
+  MESSAGES,
+  checkMic,
+  closeRoom,
+  createVoiceRoom,
+  fetchSession,
+  muteRoom,
+  requestToken,
+  sendEndCall,
+} from "@/lib/voice";
 
-export type CallStatusKind =
+export type CallStatus =
   | "idle"
-  | "allow_mic"
-  | "mic_blocked"
-  | "mic_missing"
-  | "calling"
-  | "connected"
-  | "no_sound"
-  | "reconnecting"
-  | "reconnected"
-  | "reconnect_failed"
+  | "calling" // the mic question, then ringing
+  | "live"
+  | "ending" // over, and the result is being written
   | "ended"
-  | "error";
+  | "failed"; // couldn't start, or the connection never came back
 
 export type DebriefStatus = "idle" | "loading" | "ready" | "failed";
 
-export interface UseCallSessionReturn {
-  sessionId: string | null;
-  status: CallStatusKind;
-  statusText: string;
-  elapsedSec: number;
-  isLiveCall: boolean;
-  result: CallResultPayload | null;
-  debrief: DebriefPayload | null;
-  debriefStatus: DebriefStatus;
-  hangupBanner: string | null;
-  startCall: (scenarioId: ScenarioId, character: CharacterId) => Promise<void>;
-  confirmEndCall: () => Promise<void>;
-  resetSession: () => void;
+const PICK_UP_TIMEOUT_MS = 35_000;
+const RESULT_BY_RPC_MS = 9_000; // the agent takes up to about 8 s to write a result
+const DEBRIEF_BY_RPC_MS = 8_000;
+const POLL_MS = 2_000;
+const POLL_FOR_MS = 30_000;
+
+const FACES: FaceExpression[] = ["listening", "unmoved", "hurt", "surprised", "won_over", "pleased"];
+const isFace = (v: unknown): v is FaceExpression => FACES.includes(v as FaceExpression);
+
+function toResult(raw: Record<string, any>, durationSec: unknown): CallResultPayload {
+  const faces = (raw.waitFaces ?? raw.wait_faces ?? []) as unknown[];
+  const waitFaces = Array.isArray(faces) ? faces.filter(isFace).slice(0, 3) : [];
+  return {
+    outcome: String(raw.outcome ?? ""),
+    color: raw.color === "green" || raw.color === "red" ? raw.color : "amber",
+    headline: String(raw.headline || "Nothing settled yet."),
+    durationSec: Number(durationSec) || 0,
+    debriefEligible: Boolean(raw.debriefEligible ?? raw.debrief_eligible),
+    waitFaces: waitFaces.length ? waitFaces : ["unmoved"],
+  };
 }
 
-const VALID_FACES = new Set<FaceExpression>([
-  "listening",
-  "unmoved",
-  "hurt",
-  "surprised",
-  "won_over",
-  "pleased",
-]);
-
-function normalizeWaitFaces(raw: unknown): FaceExpression[] {
-  if (!Array.isArray(raw)) return ["unmoved"];
-  const list = raw.filter((f): f is FaceExpression => typeof f === "string" && VALID_FACES.has(f as FaceExpression));
-  return list.length > 0 ? list.slice(0, 3) : ["unmoved"];
+function toDebrief(raw: Record<string, any>): DebriefPayload | null {
+  const moments = Array.isArray(raw.moments) ? (raw.moments as DebriefMoment[]) : [];
+  if (moments.length === 0) return null;
+  const trick = (raw.nextTimeTrick ?? raw.next_time_trick) as TrickId;
+  return { moments, nextTimeTrick: TRICKS_BY_ID[trick] ? trick : null };
 }
 
-export function useCallSession(options: {
-  onCallEnded: (result: CallResultPayload) => void;
-}): UseCallSessionReturn {
-  const { onCallEnded } = options;
-
+export function useCallSession(options: { onResult: (result: CallResultPayload) => void }) {
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [status, setStatus] = useState<CallStatusKind>("idle");
-  const [statusText, setStatusText] = useState<string>("");
-  const [elapsedSec, setElapsedSec] = useState<number>(0);
+  const [status, setStatusState] = useState<CallStatus>("idle");
+  const [message, setMessage] = useState("");
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [face, setFace] = useState<FaceExpression>("listening");
   const [result, setResult] = useState<CallResultPayload | null>(null);
   const [debrief, setDebrief] = useState<DebriefPayload | null>(null);
   const [debriefStatus, setDebriefStatus] = useState<DebriefStatus>("idle");
-  const [hangupBanner, setHangupBanner] = useState<string | null>(null);
 
+  const onResultRef = useRef(options.onResult);
+  onResultRef.current = options.onResult;
+
+  const statusRef = useRef<CallStatus>("idle");
+  const runRef = useRef(0); // goes up with every call, so late answers from an old one are ignored
   const roomRef = useRef<Room | null>(null);
-  const audioElRef = useRef<HTMLAudioElement | null>(null);
-  const ringtoneElRef = useRef<HTMLAudioElement | null>(null);
-  const timerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const startedAtMsRef = useRef<number | null>(null);
-  const callTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const fallbackDelayRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const reconnectedBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const sessionIdRef = useRef<string | null>(null);
-  const scenarioIdRef = useRef<ScenarioId>("raise");
-  const callEndedRef = useRef<boolean>(false);
-  const debriefResolvedRef = useRef<boolean>(false);
-  const onCallEndedRef = useRef(onCallEnded);
-  onCallEndedRef.current = onCallEnded;
+  const sessionRef = useRef<string | null>(null);
+  const startedAtRef = useRef<number | null>(null);
+  const debriefDoneRef = useRef(false);
+  const ringtoneRef = useRef<HTMLAudioElement | null>(null);
+  const clockRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const pollingRef = useRef(false);
 
-  const clearAllTimers = useCallback(() => {
-    if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
-    if (callTimeoutRef.current) clearTimeout(callTimeoutRef.current);
-    if (fallbackDelayRef.current) clearTimeout(fallbackDelayRef.current);
-    if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-    if (reconnectedBannerTimerRef.current) clearTimeout(reconnectedBannerTimerRef.current);
-    timerIntervalRef.current = null;
-    callTimeoutRef.current = null;
-    fallbackDelayRef.current = null;
-    pollIntervalRef.current = null;
-    reconnectedBannerTimerRef.current = null;
+  const setStatus = useCallback((next: CallStatus) => {
+    statusRef.current = next;
+    setStatusState(next);
   }, []);
 
-  const stopMicrophoneOnly = useCallback(async () => {
-    const room = roomRef.current;
-    if (!room) return;
-    try {
-      await room.localParticipant.setMicrophoneEnabled(false);
-    } catch {
-      // Ignore
-    }
-    for (const pub of room.localParticipant.audioTrackPublications.values()) {
-      try {
-        pub.track?.stop();
-        if (pub.track) {
-          await room.localParticipant.unpublishTrack(pub.track, true);
-        }
-      } catch {
-        // Ignore
-      }
-    }
+  const later = useCallback((fn: () => void, ms: number) => {
+    const t = setTimeout(() => {
+      timersRef.current.delete(t);
+      fn();
+    }, ms);
+    timersRef.current.add(t);
+    return t;
   }, []);
 
-  const stopRingtone = useCallback(() => {
-    const el = ringtoneElRef.current;
-    ringtoneElRef.current = null;
-    if (el) {
-      try {
-        el.pause();
-        el.currentTime = 0;
-        el.src = "";
-      } catch {
-        // Ignore
-      }
-    }
+  const stopClock = useCallback(() => {
+    if (clockRef.current) clearInterval(clockRef.current);
+    clockRef.current = null;
   }, []);
 
-  const startRingtone = useCallback(() => {
-    stopRingtone();
-    if (typeof window === "undefined") return;
-    try {
-      const audio = new Audio("/audio/ringtone.mp3");
-      audio.loop = true;
-      audio.volume = 0.65;
-      ringtoneElRef.current = audio;
-      void audio.play().catch(() => {
-        // Ignore autoplay rejection if browser restricts audio
-      });
-    } catch {
-      // Ignore
-    }
-  }, [stopRingtone]);
+  const stopRinging = useCallback(() => {
+    const el = ringtoneRef.current;
+    if (!el) return;
+    el.pause();
+    el.currentTime = 0;
+  }, []);
 
-  const disconnectRoom = useCallback(async () => {
-    stopRingtone();
+  /** Call this from a tap. Phones only let a page make sound if it first did so inside a tap. */
+  const prepareSound = useCallback(() => {
+    if (ringtoneRef.current) return;
+    const el = new Audio("/audio/ringtone.mp3");
+    el.loop = true;
+    el.volume = 0.65;
+    el.muted = true;
+    ringtoneRef.current = el;
+    void el
+      .play()
+      .then(() => {
+        if (el.muted) el.pause();
+      })
+      .catch(() => {});
+  }, []);
+
+  const startRinging = useCallback(() => {
+    prepareSound();
+    const el = ringtoneRef.current;
+    if (!el) return;
+    el.muted = false;
+    el.currentTime = 0;
+    void el.play().catch(() => {});
+  }, [prepareSound]);
+
+  const leaveRoom = useCallback(() => {
     const room = roomRef.current;
     roomRef.current = null;
-    if (audioElRef.current) {
-      try {
-        audioElRef.current.pause();
-        audioElRef.current.srcObject = null;
-        audioElRef.current.remove();
-      } catch {
-        // Ignore
-      }
-      audioElRef.current = null;
-    }
-    if (room) {
-      try {
-        await room.disconnect();
-      } catch {
-        // Ignore
-      }
-    }
+    closeRoom(room);
   }, []);
 
-  const startHttpFallbackPolling = useCallback((sid: string) => {
-    if (pollIntervalRef.current || debriefResolvedRef.current) return;
-    const deadline = Date.now() + 25_000;
-
-    const pollOnce = async () => {
-      if (debriefResolvedRef.current) {
-        if (pollIntervalRef.current) {
-          clearInterval(pollIntervalRef.current);
-          pollIntervalRef.current = null;
-        }
-        return;
-      }
-      try {
-        const res = await fetch(`/api/debrief/${sid}`, { cache: "no-store" });
-        if (res.ok) {
-          const pub = await res.json();
-          if (pub.status === "debrief_ready" && pub.debrief) {
-            debriefResolvedRef.current = true;
-            if (pollIntervalRef.current) {
-              clearInterval(pollIntervalRef.current);
-              pollIntervalRef.current = null;
-            }
-            setDebrief({
-              moments: pub.debrief.moments ?? [],
-              nextTimeTrick: pub.debrief.next_time_trick ?? pub.debrief.nextTimeTrick ?? null,
-            });
-            setDebriefStatus("ready");
-            void disconnectRoom();
-            return;
-          }
-          if (pub.status === "debrief_failed") {
-            debriefResolvedRef.current = true;
-            if (pollIntervalRef.current) {
-              clearInterval(pollIntervalRef.current);
-              pollIntervalRef.current = null;
-            }
-            setDebriefStatus("failed");
-            void disconnectRoom();
-            return;
-          }
-        }
-      } catch {
-        // Retry until deadline
-      }
-
-      if (Date.now() >= deadline && !debriefResolvedRef.current) {
-        debriefResolvedRef.current = true;
-        if (pollIntervalRef.current) {
-          clearInterval(pollIntervalRef.current);
-          pollIntervalRef.current = null;
-        }
-        setDebriefStatus("failed");
-        void disconnectRoom();
-      }
-    };
-
-    void pollOnce();
-    pollIntervalRef.current = setInterval(() => {
-      void pollOnce();
-    }, 2000);
-  }, [disconnectRoom]);
-
-  const handleCallEndedPayload = useCallback(
-    async (payload: CallResultPayload) => {
-      if (callEndedRef.current) return;
-      callEndedRef.current = true;
-
-      if (timerIntervalRef.current) {
-        clearInterval(timerIntervalRef.current);
-        timerIntervalRef.current = null;
-      }
-      if (callTimeoutRef.current) {
-        clearTimeout(callTimeoutRef.current);
-        callTimeoutRef.current = null;
-      }
-
-      // Immediately release browser microphone so OS recording indicator turns off (<100ms)
-      await stopMicrophoneOnly();
-
-      setElapsedSec(payload.durationSec);
-      setResult(payload);
-      setStatus("ended");
-
-      if (payload.outcome === "they_hung_up") {
-        setHangupBanner(`${SCENARIOS[scenarioIdRef.current].npcName} hung up`);
-      }
-
-      if (payload.debriefEligible) {
-        setDebriefStatus("loading");
-        const sid = sessionIdRef.current;
-        if (sid) {
-          // 8s HTTP fallback safety net if RPC drops or stalls (Spec §3.3)
-          fallbackDelayRef.current = setTimeout(() => {
-            if (!debriefResolvedRef.current) {
-              startHttpFallbackPolling(sid);
-            }
-          }, 8000);
-        }
-      } else {
-        setDebriefStatus("idle");
-        void disconnectRoom();
-      }
-
-      onCallEndedRef.current(payload);
-    },
-    [disconnectRoom, startHttpFallbackPolling, stopMicrophoneOnly]
-  );
-
-  const startCall = useCallback(
-    async (scenarioId: ScenarioId, character: CharacterId) => {
-      clearAllTimers();
-      await disconnectRoom();
-
-      callEndedRef.current = false;
-      debriefResolvedRef.current = false;
-      scenarioIdRef.current = scenarioId;
-      startedAtMsRef.current = null;
-      setSessionId(null);
-      sessionIdRef.current = null;
-      setResult(null);
-      setDebrief(null);
-      setDebriefStatus("idle");
-      setHangupBanner(null);
-      setElapsedSec(0);
-
-      trackEvent("call_connect_started", { scenario_id: scenarioId, character });
-
-      // Step 1: Request microphone permission cleanly before opening LiveKit room
-      setStatus("allow_mic");
-      setStatusText("Allow your mic to talk");
-
-      if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-        setStatus("mic_missing");
-        setStatusText("We can't find a mic. Plug one in, or try your phone.");
-        trackEvent("mic_error", { scenario_id: scenarioId, error_type: "unsupported" });
-        return;
-      }
-
-      let probeStream: MediaStream | null = null;
-      try {
-        probeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        probeStream.getTracks().forEach((t) => t.stop());
-      } catch (err: unknown) {
-        const name = err instanceof Error ? err.name : "";
-        if (name === "NotFoundError" || name === "DevicesNotFoundError") {
-          setStatus("mic_missing");
-          setStatusText("We can't find a mic. Plug one in, or try your phone.");
-          trackEvent("mic_error", { scenario_id: scenarioId, error_type: "not_found" });
-        } else {
-          setStatus("mic_blocked");
-          setStatusText("Your mic is blocked. Allow it in your browser, then call again.");
-          trackEvent("mic_error", { scenario_id: scenarioId, error_type: "blocked" });
-        }
-        return;
-      }
-
-      // Step 2: Fetch LiveKit token from /api/token (start calling ringtone immediately)
-      setStatus("calling");
-      setStatusText("Calling…");
-      startRingtone();
-
-      let tokenResp: { sessionId: string; livekitUrl: string; token: string };
-      try {
-        const res = await fetch("/api/token", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            scenarioId,
-            character,
-            distinctId: getDistinctId(),
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          stopRingtone();
-          setStatus("error");
-          setStatusText(data.error || "Could not start the call. Please try again.");
-          return;
-        }
-        tokenResp = data;
-      } catch {
-        stopRingtone();
-        setStatus("error");
-        setStatusText("Could not connect. Check your internet and try again.");
-        return;
-      }
-
-      setSessionId(tokenResp.sessionId);
-      sessionIdRef.current = tokenResp.sessionId;
-
-      // Step 3: Connect to LiveKit room & register RPC handlers
-      const room = new Room({
-        adaptiveStream: false,
-        dynacast: false,
-        stopLocalTrackOnUnpublish: true,
-      });
-      roomRef.current = room;
-
-      room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
-        if (track.kind === Track.Kind.Audio) {
-          stopRingtone();
-          const el = track.attach();
-          el.autoplay = true;
-          el.setAttribute("playsinline", "true");
-          el.style.display = "none";
-          document.body.appendChild(el);
-          audioElRef.current = el;
-          void el.play().catch(() => {
-            // Autoplay fallback handled by user gesture that initiated startCall
-          });
-        }
-      });
-
-      room.on(RoomEvent.Reconnecting, () => {
-        if (callEndedRef.current) return;
-        setStatus("reconnecting");
-        setStatusText("Connection lost. Hold on…");
-      });
-
-      room.on(RoomEvent.Reconnected, () => {
-        if (callEndedRef.current) return;
-        const npcName = SCENARIOS[scenarioIdRef.current].npcName;
-        setStatus("reconnected");
-        setStatusText(`You're back. ${npcName} is waiting.`);
-        if (reconnectedBannerTimerRef.current) clearTimeout(reconnectedBannerTimerRef.current);
-        reconnectedBannerTimerRef.current = setTimeout(() => {
-          if (!callEndedRef.current) {
-            setStatus("connected");
-            setStatusText("");
-          }
-        }, 3000);
-      });
-
-      room.on(RoomEvent.Disconnected, () => {
-        if (callEndedRef.current) {
-          // If disconnected while awaiting debrief_ready, immediately switch to HTTP fallback polling
-          if (!debriefResolvedRef.current && sessionIdRef.current) {
-            startHttpFallbackPolling(sessionIdRef.current);
-          }
-          return;
-        }
-        // Unexpected drop mid-call
-        if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
-        setStatus("reconnect_failed");
-        setStatusText("We couldn't reconnect. This call is over.");
-      });
-
-      // Register RPC methods from agent
-      room.localParticipant.registerRpcMethod("call_started", async (data: RpcInvocationData) => {
-        stopRingtone();
-        try {
-          const parsed = JSON.parse(data.payload || "{}");
-          const serverStart = typeof parsed.startedAtMs === "number" ? parsed.startedAtMs : Date.now();
-          startedAtMsRef.current = serverStart;
-        } catch {
-          startedAtMsRef.current = Date.now();
-        }
-        if (callTimeoutRef.current) {
-          clearTimeout(callTimeoutRef.current);
-          callTimeoutRef.current = null;
-        }
-        setStatus("connected");
-        setStatusText("");
-        setElapsedSec(0);
-        if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
-        timerIntervalRef.current = setInterval(() => {
-          if (startedAtMsRef.current) {
-            setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAtMsRef.current) / 1000)));
-          }
-        }, 500);
-        return JSON.stringify({ ok: true });
-      });
-
-      room.localParticipant.registerRpcMethod("no_sound", async (data: RpcInvocationData) => {
-        if (callEndedRef.current) return JSON.stringify({ ok: true });
-        try {
-          const parsed = JSON.parse(data.payload || "{}");
-          if (parsed.active) {
-            setStatus("no_sound");
-            setStatusText("We can't hear you. Check your mic.");
-          } else {
-            setStatus("connected");
-            setStatusText("");
-          }
-        } catch {
-          // Ignore malformed payload
-        }
-        return JSON.stringify({ ok: true });
-      });
-
-      room.localParticipant.registerRpcMethod("call_ended", async (data: RpcInvocationData) => {
-        stopRingtone();
-        try {
-          const p = JSON.parse(data.payload || "{}");
-          const resPayload: CallResultPayload = {
-            outcome: String(p.outcome || "player_ended"),
-            color: p.color === "green" || p.color === "amber" ? p.color : "red",
-            headline: String(p.headline || "Call ended."),
-            durationSec: Number(p.durationSec ?? elapsedSec),
-            debriefEligible: Boolean(p.debriefEligible),
-            minDebriefSec: Number(p.minDebriefSec ?? 60),
-            waitFaces: normalizeWaitFaces(p.waitFaces),
-          };
-          await handleCallEndedPayload(resPayload);
-        } catch {
-          // Ignore
-        }
-        return JSON.stringify({ ok: true });
-      });
-
-      room.localParticipant.registerRpcMethod("debrief_ready", async (data: RpcInvocationData) => {
-        if (debriefResolvedRef.current) return JSON.stringify({ ok: true });
-        debriefResolvedRef.current = true;
-        if (fallbackDelayRef.current) clearTimeout(fallbackDelayRef.current);
-        if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-        try {
-          const p = JSON.parse(data.payload || "{}");
-          setDebrief({
-            moments: Array.isArray(p.moments) ? p.moments : [],
-            nextTimeTrick: p.nextTimeTrick ?? p.next_time_trick ?? null,
-          });
-          setDebriefStatus("ready");
-        } catch {
-          setDebriefStatus("failed");
-        }
-        void disconnectRoom();
-        return JSON.stringify({ ok: true });
-      });
-
-      room.localParticipant.registerRpcMethod("debrief_failed", async () => {
-        if (debriefResolvedRef.current) return JSON.stringify({ ok: true });
-        debriefResolvedRef.current = true;
-        if (fallbackDelayRef.current) clearTimeout(fallbackDelayRef.current);
-        if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-        setDebriefStatus("failed");
-        void disconnectRoom();
-        return JSON.stringify({ ok: true });
-      });
-
-      try {
-        await room.connect(tokenResp.livekitUrl, tokenResp.token);
-        await room.localParticipant.setMicrophoneEnabled(true);
-      } catch {
-        setStatus("reconnect_failed");
-        setStatusText("We couldn't reconnect. This call is over.");
-        await disconnectRoom();
-        return;
-      }
-
-      // 35s pickup timeout guard (Spec §9.2)
-      callTimeoutRef.current = setTimeout(() => {
-        if (startedAtMsRef.current === null && !callEndedRef.current) {
-          setStatus("reconnect_failed");
-          setStatusText("We couldn't reconnect. This call is over.");
-          void disconnectRoom();
-        }
-      }, 35_000);
-    },
-    [clearAllTimers, disconnectRoom, elapsedSec, handleCallEndedPayload, startHttpFallbackPolling, startRingtone, stopRingtone]
-  );
-
-  const confirmEndCall = useCallback(async () => {
-    const room = roomRef.current;
-    // If agent hasn't picked up yet or room disconnected, end locally
-    if (!room || room.state !== ConnectionState.Connected) {
-      await handleCallEndedPayload({
-        outcome: "player_ended",
-        color: "red",
-        headline: "You ended the call.",
-        durationSec: elapsedSec,
-        debriefEligible: false,
-        minDebriefSec: 60,
-        waitFaces: ["unmoved"],
-      });
-      return;
-    }
-
-    const remotes = Array.from(room.remoteParticipants.values());
-    if (remotes.length > 0) {
-      try {
-        await room.localParticipant.performRpc({
-          destinationIdentity: remotes[0].identity,
-          method: "end_call",
-          payload: "{}",
-          responseTimeout: 5000,
-        });
-        // Agent will immediately send `call_ended` RPC; add 3s safety net if it doesn't
-        setTimeout(() => {
-          if (!callEndedRef.current) {
-            void handleCallEndedPayload({
-              outcome: "player_ended",
-              color: "red",
-              headline: "You ended the call.",
-              durationSec: elapsedSec,
-              debriefEligible: elapsedSec >= 60,
-              minDebriefSec: 60,
-              waitFaces: ["unmoved"],
-            });
-          }
-        }, 3000);
-        return;
-      } catch {
-        // Fall through to local wrap-up
-      }
-    }
-
-    await handleCallEndedPayload({
-      outcome: "player_ended",
-      color: "red",
-      headline: "You ended the call.",
-      durationSec: elapsedSec,
-      debriefEligible: false,
-      minDebriefSec: 60,
-      waitFaces: ["unmoved"],
-    });
-  }, [elapsedSec, handleCallEndedPayload]);
-
-  const resetSession = useCallback(() => {
-    clearAllTimers();
-    void disconnectRoom();
-    callEndedRef.current = false;
-    debriefResolvedRef.current = false;
-    setStatus("idle");
-    setStatusText("");
+  /** Forget the current call completely. */
+  const reset = useCallback(() => {
+    runRef.current += 1;
+    timersRef.current.forEach(clearTimeout);
+    timersRef.current.clear();
+    pollingRef.current = false;
+    stopClock();
+    stopRinging();
+    leaveRoom();
+    sessionRef.current = null;
+    startedAtRef.current = null;
+    debriefDoneRef.current = false;
+    setSessionId(null);
+    setMessage("");
     setElapsedSec(0);
+    setFace("listening");
     setResult(null);
     setDebrief(null);
     setDebriefStatus("idle");
-    setHangupBanner(null);
-  }, [clearAllTimers, disconnectRoom]);
+    setStatus("idle");
+  }, [leaveRoom, setStatus, stopClock, stopRinging]);
 
-  useEffect(() => {
-    return () => {
-      clearAllTimers();
-      void disconnectRoom();
+  const fail = useCallback(
+    (text: string) => {
+      stopClock();
+      stopRinging();
+      leaveRoom();
+      setMessage(text);
+      setStatus("failed");
+    },
+    [leaveRoom, setStatus, stopClock, stopRinging]
+  );
+
+  const finishDebrief = useCallback(
+    (payload: DebriefPayload | null) => {
+      if (debriefDoneRef.current) return;
+      debriefDoneRef.current = true;
+      setDebrief(payload);
+      setDebriefStatus(payload ? "ready" : "failed");
+      leaveRoom();
+    },
+    [leaveRoom]
+  );
+
+  const showResult = useCallback(
+    (payload: CallResultPayload) => {
+      if (statusRef.current === "ended" || statusRef.current === "idle") return;
+      stopClock();
+      stopRinging();
+      muteRoom(roomRef.current);
+      setElapsedSec(payload.durationSec);
+      setMessage("");
+      setResult(payload);
+      setStatus("ended");
+      if (payload.debriefEligible) setDebriefStatus("loading");
+      else leaveRoom();
+      onResultRef.current(payload);
+    },
+    [leaveRoom, setStatus, stopClock, stopRinging]
+  );
+
+  /** If the live messages don't make it, read the saved copy instead. */
+  const poll = useCallback(() => {
+    const sid = sessionRef.current;
+    if (!sid || pollingRef.current) return;
+    pollingRef.current = true;
+    const run = runRef.current;
+    let deadline = Date.now() + POLL_FOR_MS;
+
+    const tick = async () => {
+      const saved = await fetchSession(sid);
+      if (run !== runRef.current) return;
+      if (saved?.result && statusRef.current !== "ended") {
+        showResult(toResult(saved.result, saved.duration_seconds));
+        deadline = Date.now() + POLL_FOR_MS;
+      }
+      if (saved?.status === "debrief_ready") finishDebrief(toDebrief(saved.debrief ?? {}));
+      if (saved?.status === "debrief_failed") finishDebrief(null);
+
+      const done = statusRef.current === "ended" && (debriefDoneRef.current || saved?.result?.debrief_eligible === false);
+      if (done) {
+        pollingRef.current = false;
+      } else if (Date.now() >= deadline) {
+        pollingRef.current = false;
+        if (statusRef.current === "ended") finishDebrief(null);
+        else fail(MESSAGES.gaveUp);
+      } else {
+        later(() => void tick(), POLL_MS);
+      }
     };
-  }, [clearAllTimers, disconnectRoom]);
+    void tick();
+  }, [fail, finishDebrief, later, showResult]);
 
-  const isLiveCall =
-    status === "allow_mic" ||
-    status === "calling" ||
-    status === "connected" ||
-    status === "no_sound" ||
-    status === "reconnecting" ||
-    status === "reconnected";
+  /** The talking is over. Keep "Call ended" on screen until we know how it went. */
+  const beginEnding = useCallback(
+    (durationSec?: number) => {
+      if (statusRef.current !== "live") return;
+      stopClock();
+      muteRoom(roomRef.current);
+      if (durationSec !== undefined) setElapsedSec(durationSec);
+      setMessage("");
+      setStatus("ending");
+      later(() => {
+        if (statusRef.current === "ending") poll();
+      }, RESULT_BY_RPC_MS);
+    },
+    [later, poll, setStatus, stopClock]
+  );
+
+  const startCall = useCallback(
+    async (person: Person, player: PlayerProfile, latestCharacter?: () => Promise<CustomCharacter | null>) => {
+      reset();
+      const run = runRef.current;
+      const stale = () => run !== runRef.current;
+      const eventId = person.custom ? "custom" : person.id;
+      trackEvent("call_connect_started", { character_id: eventId });
+
+      setStatus("calling");
+      setMessage(MESSAGES.allowMic);
+      const problem = await checkMic();
+      if (stale()) return;
+      if (problem) {
+        trackEvent("mic_error", { character_id: eventId, error_type: problem });
+        fail(problem === "missing" ? MESSAGES.micMissing : MESSAGES.micBlocked);
+        return;
+      }
+
+      setMessage("");
+      startRinging();
+      try {
+        const custom = person.custom ? ((await latestCharacter?.()) ?? person.custom) : null;
+        if (stale()) return;
+        const token = await requestToken({
+          mode: "call",
+          characterId: person.id,
+          ...(custom && {
+            customCharacter: {
+              id: custom.id,
+              name: custom.name,
+              roleLabel: custom.roleLabel,
+              faceId: custom.faceId,
+              description: custom.description,
+              sealedSheet: custom.sealedSheet,
+            },
+          }),
+          playerName: player.name,
+          playerGender: player.gender,
+          distinctId: getDistinctId(),
+        });
+        if (stale()) return;
+        sessionRef.current = token.sessionId;
+        setSessionId(token.sessionId);
+
+        const guarded = (fn: (p: Record<string, any>) => void) => (p: Record<string, any>) => {
+          if (!stale()) fn(p);
+        };
+        const room = createVoiceRoom(
+          {
+            call_started: guarded(() => {
+              if (statusRef.current !== "calling") return;
+              stopRinging();
+              const startedAt = Date.now();
+              startedAtRef.current = startedAt;
+              setMessage("");
+              setStatus("live");
+              clockRef.current = setInterval(() => setElapsedSec(Math.floor((Date.now() - startedAt) / 1000)), 500);
+            }),
+            face_updated: guarded((p) => {
+              if (statusRef.current === "live" && isFace(p.face)) setFace(p.face);
+            }),
+            no_sound: guarded((p) => {
+              if (statusRef.current === "live") setMessage(p.active ? MESSAGES.noSound : "");
+            }),
+            call_ending: guarded((p) => beginEnding(Number(p.durationSec) || 0)),
+            call_ended: guarded((p) => {
+              showResult(toResult(p, p.durationSec));
+              if (p.debriefEligible) {
+                later(() => {
+                  if (!debriefDoneRef.current) poll();
+                }, DEBRIEF_BY_RPC_MS);
+              }
+            }),
+            debrief_ready: guarded((p) => finishDebrief(toDebrief(p))),
+            debrief_failed: guarded(() => finishDebrief(null)),
+          },
+          stopRinging
+        );
+        roomRef.current = room;
+
+        const lostForGood = () => {
+          if (stale() || roomRef.current !== room) return;
+          if (statusRef.current === "live" || statusRef.current === "calling") fail(MESSAGES.gaveUp);
+          else if (statusRef.current === "ending" || !debriefDoneRef.current) poll();
+        };
+        room.on(RoomEvent.Reconnecting, () => {
+          if (!stale() && statusRef.current === "live") setMessage(MESSAGES.lost);
+        });
+        room.on(RoomEvent.Reconnected, () => {
+          if (stale() || statusRef.current !== "live") return;
+          const back =
+            spokenName(person.name) === person.name ? `You’re back. ${person.name} is waiting.` : "You’re back. They’re waiting.";
+          setMessage(back);
+          later(() => setMessage((m) => (m === back ? "" : m)), 3000);
+        });
+        room.on(RoomEvent.Disconnected, lostForGood);
+        // The agent can go away while our own connection is fine.
+        room.on(RoomEvent.ParticipantDisconnected, () => later(lostForGood, 3000));
+
+        await room.connect(token.livekitUrl, token.token);
+        if (stale()) {
+          closeRoom(room);
+          return;
+        }
+        await room.localParticipant.setMicrophoneEnabled(true);
+        if (stale()) {
+          closeRoom(room);
+          return;
+        }
+        later(() => {
+          if (statusRef.current === "calling") fail(MESSAGES.noAnswer);
+        }, PICK_UP_TIMEOUT_MS);
+      } catch (err) {
+        if (stale()) return;
+        // A failure to connect has a technical message. The ones from our own server don't.
+        const text = roomRef.current ? MESSAGES.offline : err instanceof Error ? err.message : MESSAGES.offline;
+        fail(text);
+      }
+    },
+    [beginEnding, fail, finishDebrief, later, poll, reset, setStatus, showResult, startRinging, stopRinging]
+  );
+
+  /** The player confirmed End. */
+  const endCall = useCallback(async () => {
+    if (statusRef.current !== "live") return;
+    const run = runRef.current;
+    beginEnding();
+    const heard = await sendEndCall(roomRef.current);
+    if (!heard && run === runRef.current) poll();
+  }, [beginEnding, poll]);
+
+  useEffect(() => reset, [reset]);
 
   return {
     sessionId,
     status,
-    statusText,
+    message,
     elapsedSec,
-    isLiveCall,
+    face,
     result,
     debrief,
     debriefStatus,
-    hangupBanner,
+    prepareSound,
     startCall,
-    confirmEndCall,
-    resetSession,
+    endCall,
+    reset,
   };
 }

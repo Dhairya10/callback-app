@@ -1,0 +1,28 @@
+# ---------------------------------------------------------------------------
+# LIFE FACTS: the small personal details behind each built-in character.
+#
+# Edit freely. One fact per line, starting with "- ". Three per person is about right.
+# Restart the voice agent after saving. No code needs to change.
+#
+# How they are used:
+#   - They are colour only. The character may mention one if it fits, or never.
+#   - They never decide whether the player gets a yes.
+#   - If the caller says something different about their shared life, the caller wins.
+#
+# Write them as facts about the person ("Eight years in HR."), not as instructions.
+# ---------------------------------------------------------------------------
+
+meera:
+  - "Eight years in HR."
+  - "Her boss turned down the last exception she asked for, because she had no proof."
+  - "Her own promotion came a year late."
+
+papa:
+  - "Thirty years in the same company."
+  - "Once said no to a job in another city, and still thinks about it."
+  - "Walks every morning with two old friends."
+
+rajesh:
+  - "Manager for five years, with a team of nine."
+  - "His own boss asks him for an update every morning."
+  - "Used to do the caller's job, and worked every weekend himself."

@@ -93,7 +93,6 @@ def list_sessions(log_dir: Path) -> List[Dict[str, Any]]:
         events = _read_jsonl(log_dir / f"{sid}.events.jsonl") if meta["has_events"] else []
         saved = _read_json(log_dir / f"{sid}.json") if meta["has_json"] else None
 
-        scenario_id = "unknown"
         character = "unknown"
         outcome = None
         status = "in_progress"
@@ -104,8 +103,12 @@ def list_sessions(log_dir: Path) -> List[Dict[str, Any]]:
                 t = ev.get("type")
                 d = ev.get("data") or {}
                 if t == "call_start":
-                    scenario_id = d.get("scenario_id", scenario_id)
-                    character = d.get("character", character)
+                    character = d.get("npc_name") or d.get("character", character)
+                elif t == "creator_start":
+                    character = "New character"
+                elif t == "creator_done":
+                    status = d.get("status", "created")
+                    character = "Created " + ((d.get("character") or {}).get("name") or "nobody")
                 elif t == "stt":
                     turns_count = max(turns_count, int(ev.get("turn_index") or 0))
                 elif t == "call_end":
@@ -117,8 +120,9 @@ def list_sessions(log_dir: Path) -> List[Dict[str, Any]]:
         if saved:
             pub = saved.get("public") or {}
             internal = saved.get("internal") or {}
-            scenario_id = pub.get("scenario_id", scenario_id)
-            character = pub.get("character", character)
+            character = internal.get("character_name") or character
+            if pub.get("mode") == "create":
+                character = "Created " + ((pub.get("character") or {}).get("name") or "nobody")
             status = pub.get("status", status)
             res = pub.get("result") or {}
             outcome = res.get("outcome", outcome)
@@ -128,7 +132,6 @@ def list_sessions(log_dir: Path) -> List[Dict[str, Any]]:
         summaries.append(
             {
                 "session_id": sid,
-                "scenario_id": scenario_id,
                 "character": character,
                 "status": status,
                 "outcome": outcome,
@@ -215,10 +218,6 @@ INSPECTOR_HTML = r"""<!doctype html>
   main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
   .topbar { padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--panel); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; }
   .meters { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
-  .meter { display: flex; flex-direction: column; gap: 3px; min-width: 110px; }
-  .meter-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); display: flex; justify-content: space-between; }
-  .bar-bg { height: 6px; background: #262c38; width: 120px; overflow: hidden; }
-  .bar-fill { height: 100%; transition: width 250ms ease; }
   .kv-box { display: flex; flex-direction: column; gap: 2px; }
   .kv-k { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
   .kv-v { font-size: 13px; font-weight: 600; }
@@ -236,9 +235,7 @@ INSPECTOR_HTML = r"""<!doctype html>
   .stage-row { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
   .stage-tag { width: 76px; flex-shrink: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
   .tag-stt { color: var(--blue); }
-  .tag-judge { color: var(--purple); }
   .tag-rules { color: var(--amber); }
-  .tag-guard { color: var(--red); }
   .tag-llm { color: var(--green); }
   .tag-tts { color: var(--cyan); }
   .tag-thought { color: var(--muted); }
@@ -247,18 +244,6 @@ INSPECTOR_HTML = r"""<!doctype html>
   details { margin-top: 4px; }
   summary { cursor: pointer; font-size: 11px; color: var(--blue); user-select: none; }
   pre.io { margin-top: 6px; padding: 10px; background: #0c0e13; border: 1px solid var(--border); overflow-x: auto; white-space: pre-wrap; word-break: break-word; color: #d5dce8; max-height: 320px; }
-  .prob-grid { margin-top: 8px; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; }
-  .prob-row { background: #0e1117; border: 1px solid var(--border); padding: 5px 8px; display: flex; flex-direction: column; gap: 3px; }
-  .prob-row.fired { border-color: rgba(95,214,141,.55); }
-  .prob-row.suppressed { border-color: rgba(197,155,255,.55); opacity: 0.85; }
-  .prob-row.near { border-color: rgba(242,196,109,.55); }
-  .prob-top { display: flex; justify-content: space-between; font-size: 11px; }
-  .prob-bar { height: 4px; background: #222834; position: relative; }
-  .prob-fill { height: 100%; background: var(--dim); }
-  .prob-row.fired .prob-fill { background: var(--green); }
-  .prob-row.near .prob-fill { background: var(--amber); }
-  .prob-th { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #fff; opacity: 0.7; }
-  .diff-box { background: rgba(242,130,124,.08); border: 1px solid rgba(242,130,124,.35); padding: 8px 10px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
   .debrief-card { background: var(--panel); border: 1px solid var(--border); padding: 14px; display: flex; flex-direction: column; gap: 12px; }
   .moment-item { padding: 10px 12px; background: var(--card); border-left: 3px solid var(--dim); display: flex; flex-direction: column; gap: 4px; }
   .moment-item.green { border-left-color: var(--green); }
@@ -288,7 +273,7 @@ INSPECTOR_HTML = r"""<!doctype html>
     <div id="content" class="content">
       <div class="empty">
         Run <code>uv run --project agent python -m agent.main dev</code> with <code>DEV_TRACE=1</code> and start a call at <code>http://localhost:3000</code>.<br /><br />
-        Every STT transcript, all 20 Gemini Decision 2 probabilities, deterministic rules diffs, <code>[PRIVATE GAME STATE]</code> prompts, guard rewrites, Bulbul TTS latencies, async 3-step thoughts, and GPT-6.3 Astra debrief payloads will stream live here.
+        Everything the player says, whether a yes is allowed before each reply, the private note, what was heard, the thoughts, the result and the debrief will show up live here.
       </div>
     </div>
   </main>
@@ -324,12 +309,12 @@ async function refreshSessions() {
       const badge = s.live
         ? '<span class="pill pill-live"><span class="dot"></span>LIVE</span>'
         : s.outcome
-          ? `<span class="pill ${s.outcome === 'strong' ? 'pill-green' : s.outcome === 'partial' ? 'pill-amber' : 'pill-red'}">${esc(s.outcome)}</span>`
+          ? `<span class="pill ${s.outcome === 'strong' ? 'pill-green' : s.outcome === 'no_deal' ? 'pill-red' : 'pill-amber'}">${esc(s.outcome)}</span>`
           : `<span class="pill pill-blue">${esc(s.status)}</span>`;
       const active = s.session_id === selectedId ? "active" : "";
       const when = new Date(s.mtime * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
       return `<button class="sess-item ${active}" onclick="selectSession('${esc(s.session_id)}')">
-        <div class="sess-top"><span>${esc(s.scenario_id)} · ${esc(s.character)}</span>${badge}</div>
+        <div class="sess-top"><span>${esc(s.character)}</span>${badge}</div>
         <div class="sess-meta"><span>${esc(s.session_id.slice(0, 15))}…</span><span>${s.turns_count}t · ${when}</span></div>
       </button>`;
     }).join("");
@@ -378,20 +363,21 @@ function buildSynthesizedEventsFromSaved(saved) {
   const out = [{
     type: "call_start",
     data: {
-      scenario_id: pub.scenario_id,
-      scenario_name: pub.scenario_id,
-      character: pub.character,
+      npc_name: internal.character_name,
+      player: (internal.player || {}).name,
       models: internal.models || {},
-      initial_state: { trust: "-", patience: "-", limit: "-", current_offer: "-", secret_state: "HIDDEN" },
     }
   }];
   for (const t of (internal.turns || [])) {
-    out.push({ type: "stt", turn_index: t.turn_index, data: { user_raw: t.user_raw, timing_flags: t.timing_flags, extracted_amounts: t.extracted_amounts, word_count: (t.user_raw||"").split(/\s+/).length } });
-    out.push({ type: "judge", turn_index: t.turn_index, data: { latency_ms: t.judge_latency_ms, fired_flags: t.judge_flags || [], probabilities: {}, thresholds: {}, suppressed_conflicts: [], near_misses: {} } });
-    out.push({ type: "rules", turn_index: t.turn_index, data: { before: {}, after: t.state_after || {}, delta_trust: (t.delta||{}).trust||0, delta_patience: (t.delta||{}).patience||0, private_note: "" } });
-    if (t.npc_raw) out.push({ type: "llm_reply", turn_index: t.turn_index, data: { npc_raw: t.npc_raw, first_sentence_ms: t.first_sentence_ms, clue_dropped: false } });
+    out.push({ type: "stt", turn_index: t.turn_index, data: { user_raw: t.user_raw, silence_before_s: t.silence_before_s, word_count: (t.user_raw||"").split(/\s+/).length } });
+    out.push({ type: "state", turn_index: t.turn_index, data: { yes_allowed: t.yes_allowed } });
+    if (t.npc_raw) out.push({ type: "llm_reply", turn_index: t.turn_index, data: { npc_raw: t.npc_raw, first_sentence_ms: t.first_sentence_ms } });
     if (t.turn_e2e_ms) out.push({ type: "tts_speak", turn_index: t.turn_index, data: { speaker: "-", turn_e2e_ms: t.turn_e2e_ms } });
-    if (t.thought_raw) out.push({ type: "thought", turn_index: t.turn_index, data: { thought_raw: t.thought_raw, user_roman: t.user_roman, npc_roman: "" } });
+    if (t.eval) out.push({ type: "thought", turn_index: t.turn_index, data: { eval: t.eval, latency_ms: t.thought_ms, user_roman: t.user_roman, held_silence: t.held_silence } });
+  }
+  if (pub.mode === "create") {
+    for (const i of (internal.intake || [])) out.push({ type: "creator_line", data: i });
+    out.push({ type: "creator_done", data: { status: pub.status, character: pub.character || {} } });
   }
   if (pub.result) {
     out.push({ type: "call_end", data: { reason: internal.end_reason, result: pub.result, duration_seconds: pub.duration_seconds, final_state: internal.final_state || {} } });
@@ -407,7 +393,9 @@ function render() {
   let callStart = null, callEnd = null, debriefEv = null;
   const turns = new Map();
   const timers = [];
-  let state = { trust: 0, patience: 0, limit: "-", current_offer: "-", secret_state: "HIDDEN" };
+  const creatorLines = [];
+  let creatorDone = null;
+  let state = {};
 
   for (const ev of events) {
     const d = ev.data || {};
@@ -419,50 +407,46 @@ function render() {
       if (d.final_state) state = { ...state, ...d.final_state };
     } else if (ev.type === "debrief") {
       debriefEv = d;
+    } else if (ev.type === "creator_line") {
+      creatorLines.push(d);
+    } else if (ev.type === "creator_done") {
+      creatorDone = d;
     } else if (ev.type === "timer") {
       timers.push({ elapsed_s: ev.elapsed_s, ...d });
     } else if (ev.turn_index != null) {
       if (!turns.has(ev.turn_index)) {
-        turns.set(ev.turn_index, { turn_index: ev.turn_index, guards: [] });
+        turns.set(ev.turn_index, { turn_index: ev.turn_index });
       }
       const bucket = turns.get(ev.turn_index);
-      if (ev.type === "guard") bucket.guards.push(d);
-      else bucket[ev.type] = d;
-      if (ev.type === "rules" && d.after) {
-        state = { ...state, ...d.after };
-      }
+      bucket[ev.type] = d;
+      if (ev.type === "state" && d.state) state = { ...state, ...d.state };
+      if (ev.type === "thought" && d.state_after) state = { ...state, ...d.state_after };
     }
   }
 
   const turnArr = Array.from(turns.values()).sort((a,b) => a.turn_index - b.turn_index);
-  const medJudge = median(turnArr.map(t => t.judge?.latency_ms));
+  const medThought = median(turnArr.map(t => t.thought?.latency_ms));
   const medFirst = median(turnArr.map(t => t.llm_reply?.first_sentence_ms));
   const medE2e = median(turnArr.map(t => t.tts_speak?.turn_e2e_ms));
 
-  const trustPct = typeof state.trust === "number" ? Math.max(0, Math.min(100, state.trust)) : 0;
-  const patPct = typeof state.patience === "number" ? Math.max(0, Math.min(100, state.patience)) : 0;
-  const patColor = patPct <= 20 ? "var(--red)" : patPct <= 45 ? "var(--amber)" : "var(--blue)";
+  const kv = (k, v, color) => `<div class="kv-box"><div class="kv-k">${k}</div><div class="kv-v"${color ? ` style="color:${color}"` : ""}>${esc(v)}</div></div>`;
+  const yesNo = v => v ? "yes" : "no";
 
   document.getElementById("topbar").innerHTML = `
     <div class="meters">
-      <div class="kv-box">
-        <div class="kv-k">Session</div>
-        <div class="kv-v">${esc(callStart?.scenario_id || "-")} · ${esc(callStart?.character || "-")}</div>
-      </div>
-      <div class="meter">
-        <div class="meter-label"><span>Trust</span><b>${esc(state.trust)}/100</b></div>
-        <div class="bar-bg"><div class="bar-fill" style="width:${trustPct}%;background:var(--green)"></div></div>
-      </div>
-      <div class="meter">
-        <div class="meter-label"><span>Patience</span><b>${esc(state.patience)}/100</b></div>
-        <div class="bar-bg"><div class="bar-fill" style="width:${patPct}%;background:${patColor}"></div></div>
-      </div>
-      <div class="kv-box"><div class="kv-k">Limit</div><div class="kv-v">${esc(state.limit)}</div></div>
-      <div class="kv-box"><div class="kv-k">Offer</div><div class="kv-v">${esc(state.current_offer)}</div></div>
-      <div class="kv-box"><div class="kv-k">Secret</div><div class="kv-v" style="color:${state.secret_state==='OPEN'?'var(--green)':state.secret_state==='CLUE_DROPPED'?'var(--amber)':'var(--muted)'}">${esc(state.secret_state)}</div></div>
+      ${kv("On the call", creatorLines.length ? "New character" : `${callStart?.npc_name || "-"} · ${callStart?.player || "-"}`)}
+      ${creatorLines.length ? "" : [
+        kv("May say yes", yesNo(state.yes_allowed), state.yes_allowed ? "var(--green)" : "var(--amber)"),
+        kv("Pushed back", yesNo(state.pushed_back)),
+        kv("Brush-off tried", yesNo(state.brush_off_tried)),
+        kv("Moved by", (state.moved_by || []).join(" / ") || "nothing yet"),
+        kv("Mood", `${state.temperature || "warm"}, hurt ${state.hurt_count || 0}x`, state.temperature === "cold" ? "var(--red)" : ""),
+        kv("Ask", state.main_ask || "-"),
+        kv("Agreed / refused", state.agreed || state.refused || "-"),
+      ].join("")}
     </div>
     <div class="lat-chips">
-      <span class="lat-chip">Judge p50: <b>${medJudge != null ? medJudge + "ms" : "—"}</b></span>
+      <span class="lat-chip">Thought p50: <b>${medThought != null ? medThought + "ms" : "—"}</b></span>
       <span class="lat-chip">1st Sent p50: <b>${medFirst != null ? medFirst + "ms" : "—"}</b></span>
       <span class="lat-chip">E2E p50: <b style="color:${medE2e!=null && medE2e<=2000 ? 'var(--green)' : 'var(--amber)'}">${medE2e != null ? medE2e + "ms" : "—"}</b></span>
     </div>
@@ -483,51 +467,23 @@ function render() {
     </div>`);
   }
 
+  for (const l of creatorLines) {
+    blocks.push(`<div class="stage-row"><span class="stage-tag ${l.who === "app" ? "tag-llm" : "tag-stt"}">${esc(l.who)}</span><span class="quote">${esc(l.text)}</span></div>`);
+  }
+  if (creatorDone) {
+    blocks.push(`<section class="debrief-card"><div class="stage-row"><span class="pill pill-purple">${esc(creatorDone.status)}</span><span>${esc(creatorDone.latency_ms ?? "")}ms</span></div><pre class="io">${esc(JSON.stringify({ ...creatorDone.character, sealedSheet: undefined, intake: undefined }, null, 2))}</pre></section>`);
+  }
+
   for (const t of turnArr) {
-    const j = t.judge;
-    const r = t.rules;
+    const st = t.state;
     const l = t.llm_reply;
     const tts = t.tts_speak;
     const th = t.thought;
-
-    let probHtml = "";
-    if (j && j.probabilities && Object.keys(j.probabilities).length) {
-      const suppSet = new Set((j.suppressed_conflicts || []).map(x => x.suppress));
-      const firedSet = new Set(j.fired_flags || []);
-      const rows = Object.entries(j.probabilities)
-        .sort((a,b) => b[1] - a[1])
-        .map(([qid, p]) => {
-          const thr = j.thresholds?.[qid] ?? 0.5;
-          const isFired = firedSet.has(qid);
-          const isSupp = suppSet.has(qid);
-          const isNear = !isFired && !isSupp && p >= Math.max(0.25, thr - 0.18);
-          const cls = isFired ? "fired" : isSupp ? "suppressed" : isNear ? "near" : "";
-          return `<div class="prob-row ${cls}">
-            <div class="prob-top"><span>${esc(qid)}${isSupp ? " (suppressed)" : ""}</span><b>${p.toFixed(3)} / ${thr}</b></div>
-            <div class="prob-bar"><div class="prob-fill" style="width:${Math.min(100, p*100)}%"></div><div class="prob-th" style="left:${thr*100}%"></div></div>
-          </div>`;
-        }).join("");
-      probHtml = `<details><summary>Inspect all ${Object.keys(j.probabilities).length} judge probabilities &amp; prompt input</summary>
-        <div class="prob-grid">${rows}</div>
-        ${j.input_text ? `<pre class="io">${esc(j.input_text)}</pre>` : ""}
-      </details>`;
-    }
-
-    const guardsHtml = (t.guards || []).map(g => `
-      <div class="stage">
-        <div class="stage-row"><span class="stage-tag tag-guard">GUARD</span><span class="pill pill-red">BLOCKED: ${esc(g.reason)} (${esc(g.bad_value)})</span></div>
-        <div class="diff-box">
-          <div><b>Original:</b> ${esc(g.original)}</div>
-          <div><b>Safe sent to TTS:</b> ${esc(g.rewritten)}</div>
-        </div>
-      </div>
-    `).join("");
 
     blocks.push(`<section class="turn-card">
       <div class="turn-head">
         <span class="turn-num">TURN ${t.turn_index}</span>
         <div class="lat-chips">
-          ${j ? `<span class="lat-chip">Judge: <b>${j.latency_ms}ms</b></span>` : ""}
           ${l?.first_sentence_ms != null ? `<span class="lat-chip">1st Sent: <b>${l.first_sentence_ms}ms</b></span>` : ""}
           ${tts ? `<span class="lat-chip">E2E: <b>${tts.turn_e2e_ms}ms</b></span>` : ""}
           ${th?.latency_ms != null ? `<span class="lat-chip">Thought (bg): <b>${th.latency_ms}ms</b></span>` : ""}
@@ -541,38 +497,23 @@ function render() {
         </div>
         <div class="flags-wrap">
           <span class="lat-chip">words: <b>${t.stt.word_count ?? "-"}</b></span>
-          ${(t.stt.extracted_amounts || []).map(a => `<span class="pill pill-blue">${esc(a.kind)}: ${esc(a.value)} (${esc(a.raw)})</span>`).join("")}
-          ${Object.entries(t.stt.timing_flags || {}).filter(([,v]) => v).map(([k]) => `<span class="pill pill-amber">${esc(k)}</span>`).join("")}
+          <span class="lat-chip">quiet before: <b>${t.stt.silence_before_s ?? 0}s</b></span>
         </div>
       </div>` : ""}
 
-      ${j ? `<div class="stage">
+      ${st ? `<div class="stage">
         <div class="stage-row">
-          <span class="stage-tag tag-judge">JUDGE</span>
-          <div class="flags-wrap">
-            ${j.timed_out || j.error ? `<span class="pill pill-red">ERROR: ${esc(j.error || "timeout")}</span>` : ""}
-            ${(j.fired_flags || []).length ? j.fired_flags.map(f => `<span class="pill pill-green">${esc(f)}</span>`).join("") : '<span style="color:var(--dim)">no flags fired</span>'}
-            ${(j.suppressed_conflicts || []).map(s => `<span class="pill pill-purple">suppressed ${esc(s.suppress)} ← ${esc(s.if_true)}</span>`).join("")}
-          </div>
+          <span class="stage-tag tag-rules">BEFORE</span>
+          <span class="pill ${st.yes_allowed ? "pill-green" : "pill-amber"}">${st.yes_allowed ? "may say yes" : "not yet"}</span>
         </div>
-        ${probHtml}
+        ${st.private_note ? `<details><summary>Private note for this reply</summary><pre class="io">${esc(st.private_note)}</pre></details>` : ""}
       </div>` : ""}
-
-      ${r ? `<div class="stage">
-        <div class="stage-row">
-          <span class="stage-tag tag-rules">RULES</span>
-          <span>trust <b>${esc(r.before?.trust ?? "?")} → ${esc(r.after?.trust ?? "?")}</b> (${r.delta_trust >= 0 ? "+" : ""}${r.delta_trust}) · patience <b>${esc(r.before?.patience ?? "?")} → ${esc(r.after?.patience ?? "?")}</b> (${r.delta_patience >= 0 ? "+" : ""}${r.delta_patience}) · limit <b>${esc(r.after?.limit)}</b> · offer <b>${esc(r.after?.current_offer)}</b> · secret <b>${esc(r.after?.secret_state)}</b></span>
-        </div>
-        ${r.private_note ? `<details><summary>Inspect [PRIVATE GAME STATE] sent to Character LLM</summary><pre class="io">${esc(r.private_note)}</pre></details>` : ""}
-      </div>` : ""}
-
-      ${guardsHtml}
 
       ${l ? `<div class="stage">
         <div class="stage-row">
           <span class="stage-tag tag-llm">LLM</span>
           <span class="quote">“${esc(l.npc_raw)}”</span>
-          ${l.clue_dropped ? '<span class="pill pill-blue">CLUE DROPPED</span>' : ""}
+          ${l.interrupted ? '<span class="pill pill-red">cut off</span>' : ""}
         </div>
       </div>` : ""}
 
@@ -586,8 +527,15 @@ function render() {
       ${th ? `<div class="stage">
         <div class="stage-row">
           <span class="stage-tag tag-thought">THOUGHT</span>
-          <span>${th.thought_raw ? `<i>${esc(th.thought_raw.heard)}</i> → <i>${esc(th.thought_raw.means)}</i> → <b><i>${esc(th.thought_raw.decided)}</i></b>` : "(none)"}</span>
+          <span>${th.eval ? `<i>${esc(th.eval.heard)}</i> → <i>${esc(th.eval.means)}</i> → <b><i>${esc(th.eval.decided)}</i></b>` : "(none)"}</span>
         </div>
+        ${th.eval ? `<div class="flags-wrap">
+          <span class="pill pill-blue">${esc(th.eval.mood)}</span>
+          <span class="pill ${th.eval.impact === "worked" ? "pill-green" : th.eval.impact === "hurt" ? "pill-red" : "pill-amber"}">${esc(th.eval.impact)}</span>
+          ${["pushed_back", "brush_off", "hurt", "repaired"].filter(k => th.eval[k]).map(k => `<span class="pill pill-purple">${k.replace("_", " ")}</span>`).join("")}
+          ${["moved_by", "agreed", "refused"].filter(k => th.eval[k]).map(k => `<span class="pill pill-green">${k.replace("_", " ")}: ${esc(th.eval[k])}</span>`).join("")}
+          ${th.held_silence ? '<span class="pill pill-amber">held silence</span>' : ""}
+        </div>` : ""}
         ${th.user_roman ? `<div style="font-size:11px;color:var(--muted)">user_roman: "${esc(th.user_roman)}"</div>` : ""}
       </div>` : ""}
     </section>`);

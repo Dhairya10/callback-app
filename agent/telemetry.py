@@ -9,6 +9,11 @@ from .session import CallSession, TurnRecord
 logger = logging.getLogger("callback.telemetry")
 
 
+def _character_label(session: CallSession) -> str:
+    """Never send who a created character is, only that it was one."""
+    return "custom" if session.sheet.is_custom else session.sheet.id
+
+
 class TelemetryClient:
     """
     Non-blocking PostHog telemetry emitter (Engineering Spec §8).
@@ -42,52 +47,49 @@ class TelemetryClient:
             "call_started",
             {
                 "call_session_id": session.session_id,
-                "scenario_id": session.scenario_id,
-                "character": session.character,
+                "character_id": _character_label(session),
+                "player_gender": session.player.gender,
                 "connect_wait_ms": connect_wait_ms,
             },
         )
 
     def capture_turn_logged(self, session: CallSession, turn: TurnRecord) -> None:
+        ev = turn.eval
         self._capture(
             session.distinct_id or session.session_id,
             "call_turn_logged",
             {
                 "call_session_id": session.session_id,
-                "scenario_id": session.scenario_id,
+                "character_id": _character_label(session),
                 "turn_index": turn.turn_index,
-                "user_roman": turn.user_roman or turn.user_raw,
-                "npc_roman": turn.npc_roman,
-                "judge_flags": list(turn.judge_flags),
-                "delta_trust": turn.delta_trust,
-                "delta_patience": turn.delta_patience,
-                "trust_after": turn.state_after.get("trust"),
-                "patience_after": turn.state_after.get("patience"),
-                "limit_after": turn.state_after.get("limit"),
-                "judge_ms": turn.judge_latency_ms,
+                "mood": ev.mood if ev else None,
+                "impact": ev.impact if ev else None,
+                "yes_allowed": turn.yes_allowed,
+                "held_silence": turn.held_silence,
                 "first_sentence_ms": turn.first_sentence_ms,
                 "turn_e2e_ms": turn.turn_e2e_ms,
-                "thought_3step": turn.thought_raw,
+                "thought_ms": turn.thought_ms,
             },
         )
 
     def capture_call_completed(self, session: CallSession) -> None:
-        debrief_trick = None
-        if isinstance(session.debrief, dict):
-            debrief_trick = session.debrief.get("next_time_trick")
+        st = session.state
         self._capture(
             session.distinct_id or session.session_id,
             "call_completed",
             {
                 "call_session_id": session.session_id,
-                "scenario_id": session.scenario_id,
-                "character": session.character,
+                "character_id": _character_label(session),
                 "outcome": session.outcome,
-                "agreed_deal": session.agreed_deal,
                 "duration_sec": session.duration_seconds,
+                "turns": len(session.turns),
                 "end_reason": session.end_reason,
-                "secret_unlocked": session.secret_state == "OPEN",
-                "debrief_trick": debrief_trick,
+                "pushed_back": st.pushed_back,
+                "brush_off_tried": st.brush_off_tried,
+                "moved": bool(st.moved_by),
+                "hurt_count": st.hurt_count,
+                "debrief_trick": (session.debrief or {}).get("next_time_trick"),
+                "outcome_fallback_used": session.outcome_fallback_used,
                 "debrief_fallback_used": session.debrief_fallback_used,
             },
         )

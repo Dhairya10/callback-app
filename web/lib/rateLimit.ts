@@ -1,9 +1,9 @@
 /**
- * Sliding-window in-memory IP rate limiter for POST /api/token (Spec §7.2).
- * Lives inside the single persistent Next.js Node server (15 calls/hour/IP).
+ * Sliding-window in-memory IP rate limiter for the routes that cost money.
+ * Lives inside the single persistent Next.js Node server (30 an hour per IP).
  */
 const WINDOW_MS = 60 * 60 * 1000;
-const MAX_CALLS_PER_WINDOW = 15;
+const MAX_CALLS_PER_WINDOW = 30;
 
 const buckets = new Map<string, number[]>();
 
