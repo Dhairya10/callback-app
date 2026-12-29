@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import re
+from contextlib import aclosing
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Optional
 
 from .config import ModelSettings
@@ -66,10 +67,42 @@ async def ask_json(
             await client.close()
 
 
+SARVAM_URL = "https://api.sarvam.ai/v2"  # works with OpenAI's library
+SARVAM_MAX_TOKENS = 4096  # the most every Sarvam plan allows. The model's thinking counts towards it
+
+
+async def _stream_sarvam(
+    model: ModelSettings, instructions: str, user_input: str, client: Optional[Any]
+) -> AsyncIterator[str]:
+    from openai import AsyncOpenAI
+
+    key = os.environ.get("SARVAM_API_KEY")
+    async with client or AsyncOpenAI(api_key=key, base_url=SARVAM_URL, max_retries=0) as api:
+        events = await api.chat.completions.create(
+            model=model.model,
+            messages=[{"role": "system", "content": instructions}, {"role": "user", "content": user_input}],
+            reasoning_effort=model.effort,
+            max_tokens=SARVAM_MAX_TOKENS,
+            stream=True,
+        )
+        async for event in events:
+            for choice in event.choices or []:
+                if choice.delta and choice.delta.content:
+                    yield choice.delta.content
+                if choice.finish_reason not in (None, "stop"):
+                    raise RuntimeError(f"the answer stopped early ({choice.finish_reason})")
+
+
 async def stream_text(
     model: ModelSettings, instructions: str, user_input: str, *, client: Optional[Any] = None
 ) -> AsyncIterator[str]:
     """The answer as it is being written. The caller sets the time limit and decides about trying again."""
+    if model.provider == "sarvam":
+        async with aclosing(_stream_sarvam(model, instructions, user_input, client)) as pieces:
+            async for piece in pieces:
+                yield piece
+        return
+
     from openai import AsyncOpenAI
 
     async with client or AsyncOpenAI(api_key=os.environ.get("OPENAI_API_KEY"), max_retries=0) as api:

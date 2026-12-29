@@ -45,6 +45,7 @@ from .rtc_utils import (
     wait_for_player_audio,
 )
 from .sealing import open_sheet
+from .speech import speakable_reply
 from .session import CallSession, ReplySegment, TurnRecord, utc_now_iso
 from .store import SessionStore, is_valid_session_id, start_internal_server
 from .telemetry import TelemetryClient
@@ -129,6 +130,7 @@ class CallbackVoiceAgent(Agent):
         self._turn_ended_at = 0.0
         self._quiet_since: Optional[float] = None
         self._silence_before = 0.0
+        self._quiet_before_line: Optional[float] = None  # the silence they broke themselves
 
     def spawn(self, coro: Any, name: str) -> asyncio.Task[Any]:
         task = asyncio.create_task(coro, name=name)
@@ -180,6 +182,12 @@ class CallbackVoiceAgent(Agent):
             self._silence_before = max(self._silence_before, time.monotonic() - self._quiet_since)
             self._quiet_since = None
 
+    def on_speaking_first(self) -> None:
+        """They break the silence themselves. How long it was still counts for the debrief."""
+        if self._quiet_since is not None:
+            self._quiet_before_line = time.monotonic() - self._quiet_since
+            self._quiet_since = None
+
     async def on_user_turn_completed(self, turn_ctx: Any, new_message: Any) -> None:
         if self._ended or (self._ending and not self._line_open):
             raise StopResponse()
@@ -219,6 +227,9 @@ class CallbackVoiceAgent(Agent):
 
     # -- the reply -----------------------------------------------------------
 
+    def llm_node(self, chat_ctx: ChatContext, tools: list, model_settings: ModelSettings) -> AsyncIterable[Any]:
+        return speakable_reply(Agent.default.llm_node(self, chat_ctx, tools, model_settings))
+
     async def tts_node(self, text: AsyncIterable[str], model_settings: ModelSettings) -> AsyncIterable[rtc.AudioFrame]:
         turn = self.replying_to
         first, everything = await hold_first_sentence(text)
@@ -243,7 +254,8 @@ class CallbackVoiceAgent(Agent):
 
     def on_reply_heard(self, text: str, interrupted: bool) -> None:
         """LiveKit tells us what was actually played. That is what counts from here on."""
-        turn = self.call.add_heard_reply(text)
+        turn = self.call.add_heard_reply(text, silence_before_s=self._quiet_before_line or 0.0)
+        self._quiet_before_line = None
         if self._ending:
             self._goodbye_heard.set()
         if turn is None:
@@ -376,6 +388,8 @@ class CallbackVoiceAgent(Agent):
 
         answer = await read_call(call, self.settings, on_result=on_result, trace_out=trace)
         call.debrief_tries = int(trace.get("tries", 0))
+        call.debrief_problems = trace.get("problems", [])
+        call.result_by, call.moments_by = trace.get("result_by"), trace.get("moments_by")
         if showing:
             await showing[0]
             if call.outcome == "too_little":
@@ -516,6 +530,8 @@ async def run_rehearsal_call(ctx: JobContext, settings: Settings, meta: Dict[str
         if state == "speaking" and turn is not None and turn.turn_e2e_ms is None and agent._turn_ended_at:
             turn.turn_e2e_ms = int((time.perf_counter() - agent._turn_ended_at) * 1000)
             tracer.tts_speak(turn.turn_index, voice.speaker, turn.turn_e2e_ms, voice.lang)
+        elif state == "speaking" and turn is None:
+            agent.on_speaking_first()
         elif state == "listening":
             if agent._quiet_since is None:
                 agent._quiet_since = time.monotonic()

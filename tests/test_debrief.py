@@ -69,6 +69,15 @@ async def test_the_whole_call_goes_in_numbered(settings):
 
 
 @pytest.mark.asyncio
+async def test_a_silence_they_broke_themselves_still_counts(settings):
+    call, seen = papa_call(), []
+    call.add_heard_reply("So when did this start?", silence_before_s=7.2)
+    await read(call, settings, writes(answer(), record=seen))
+    last = json.loads(seen[0][1])["transcript"][-1]
+    assert (last["who"], last["quiet_seconds_before"]) == ("Papa", 7)
+
+
+@pytest.mark.asyncio
 async def test_the_result_is_shown_before_the_rest_is_written(settings):
     order = []
 
@@ -113,7 +122,7 @@ async def test_real_library_streams_without_a_network(settings):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("bad", [RuntimeError("down"), "sorry, I can't", {"outcome": "great", "headline": "x"}, answer(headline="")])
-async def test_a_failure_before_the_headline_is_tried_once_more(settings, bad):
+async def test_a_failure_before_the_headline_gets_a_second_model(settings, bad):
     shown, got, trace = await read(papa_call(), settings, writes(bad, answer()))
     assert shown == [("partial", "Papa will think about it.")] and got == answer() and trace["tries"] == 2
     seen = []
@@ -121,22 +130,92 @@ async def test_a_failure_before_the_headline_is_tried_once_more(settings, bad):
     assert (shown, got, len(seen)) == ([], {}, 2)
 
 
+def by_model(answers, record):
+    """A different answer from each model. One that is cut off ends with an error."""
+
+    async def stream(model, instructions, user_input):
+        record.append((model.model, instructions, json.loads(user_input)))
+        text = answers[model.model]
+        yield text if isinstance(text, str) else json.dumps(text)
+        if isinstance(text, str):
+            raise RuntimeError("down")
+
+    return stream
+
+
+CUT_OFF = '{"outcome": "no_deal", "headline": "Papa said no.", "moments": ['
+NEXT = "already_shown"
+
+
 @pytest.mark.asyncio
-async def test_a_failure_after_the_headline_is_not_tried_again(settings):
-    tries = []
+@pytest.mark.parametrize("first", [CUT_OFF, answer(outcome="no_deal", headline="Papa said no.", moments=[])])
+async def test_the_secondary_adds_only_the_moments_to_a_result_on_screen(settings, first):
+    asked = []
+    second = answer(outcome="strong", headline="Papa said yes!")  # it must never change what was shown
+    shown, got, trace = await read(papa_call(), settings, by_model({"gpt-6.3-astra": first, "sarvam-105b": second}, asked))
+    assert shown == [("no_deal", "Papa said no.")] and got["moments"]
+    assert [m for m, _, _ in asked] == ["gpt-6.3-astra", "sarvam-105b"]
+    assert NEXT not in asked[0][2] and "already seen" not in asked[0][1]
+    assert asked[1][2][NEXT] == {"outcome": "no_deal", "headline": "Papa said no."} and "already seen" in asked[1][1]
+    assert (trace["result_by"], trace["moments_by"]) == ("gpt-6.3-astra", "sarvam-105b")
+    assert len(trace["problems"]) == 1 and trace["problems"][0].startswith("gpt-6.3-astra: ")
 
-    async def stream(*_a):
-        tries.append(1)
-        yield '{"outcome": "no_deal", "headline": "Papa said no.", "moments": ['
-        raise RuntimeError("down")
 
-    shown, got, _ = await read(papa_call(), settings, stream)
-    assert (shown, got, len(tries)) == ([("no_deal", "Papa said no.")], {}, 1)
+@pytest.mark.asyncio
+async def test_the_secondary_reads_the_whole_call_when_there_is_no_result(settings):
+    asked = []
+    shown, got, trace = await read(papa_call(), settings, by_model({"gpt-6.3-astra": "Sorry", "sarvam-105b": answer()}, asked))
+    assert shown == [("partial", "Papa will think about it.")] and got == answer() and NEXT not in asked[1][2]
+    assert trace["result_by"] == trace["moments_by"] == "sarvam-105b"
+
+
+@pytest.mark.asyncio
+async def test_a_complete_answer_needs_no_second_model(settings):
+    asked = []
+    _, _, trace = await read(papa_call(), settings, by_model({"gpt-6.3-astra": answer()}, asked))
+    assert len(asked) == 1 and trace["moments_by"] == "gpt-6.3-astra" and trace["problems"] == []
+
+
+@pytest.mark.asyncio
+async def test_sarvam_is_asked_through_the_real_library(settings, monkeypatch):
+    asked = []
+
+    def server(finish):
+        def handle(request: httpx.Request) -> httpx.Response:
+            asked.append((str(request.url), request.headers["authorization"], json.loads(request.content)))
+            text = json.dumps(answer())
+            deltas = [{"role": "assistant", "content": None, "reasoning_content": "Hmm"}]
+            deltas += [{"content": text[i : i + 9]} for i in range(0, len(text), 9)]
+            chunks = [{"index": 0, "delta": d, "finish_reason": None} for d in deltas]
+            chunks.append({"index": 0, "delta": {}, "finish_reason": finish})
+            events = [{"id": "x", "object": "chat.completion.chunk", "created": 1, "model": "sarvam-105b", "choices": [c]} for c in chunks]
+            events.append({**events[0], "choices": [], "usage": None})
+            body = "".join(f"data: {json.dumps(e)}\n\n" for e in events) + "data: [DONE]\n\n"
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=body)
+
+        return httpx.MockTransport(handle)
+
+    monkeypatch.setenv("SARVAM_API_KEY", "test-key")
+    real = AsyncOpenAI
+    finish = ["stop"]
+    monkeypatch.setattr(
+        "openai.AsyncOpenAI", lambda **kw: real(**kw, http_client=httpx.AsyncClient(transport=server(finish[0])))
+    )
+    text = "".join([piece async for piece in stream_text(settings.debrief_secondary, "Read it", "The call")])
+    assert json.loads(text) == answer()
+    url, key, body = asked[0]
+    assert url == "https://api.sarvam.ai/v2/chat/completions" and key == "Bearer test-key"
+    assert (body["model"], body["reasoning_effort"], body["max_tokens"], body["stream"]) == ("sarvam-105b", "low", 4096, True)
+    assert [m["content"] for m in body["messages"]] == ["Read it", "The call"]
+
+    finish[0] = "length"
+    with pytest.raises(RuntimeError, match="stopped early"):
+        [piece async for piece in stream_text(settings.debrief_secondary, "Read it", "The call")]
 
 
 @pytest.mark.asyncio
 async def test_a_slow_answer_is_given_up_and_the_headline_buys_more_time(settings):
-    settings.debrief.timeout_seconds = 0.15
+    settings.debrief.timeout_seconds = settings.debrief_secondary.timeout_seconds = 0.15
 
     async def stuck(*_a):
         await asyncio.sleep(5)

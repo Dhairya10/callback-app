@@ -70,7 +70,8 @@ def test_prompt_has_no_script(who):
     text = build_character_system_prompt(call.sheet, call.player)
     assert "There is no order to follow" in text and "is your call" in text
     assert "word for word" in text and len(call.sheet.sample_lines) >= 4
-    for gone in ("private note", "HOW THE CALL GOES", "Push back in", "three times", "One to three", "They might call about"):
+    assert "YOUR HALF OF THE CALL" in text and "Never write a row of dots" in text
+    for gone in ("usually the whole reply", "They don't ask things", "private note", "HOW THE CALL GOES", "Push back in", "three times", "One to three", "They might call about"):
         assert gone not in text, gone
 
 

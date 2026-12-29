@@ -245,7 +245,7 @@ flowchart LR
   end
 
   subgraph EndEval["After the call (agent/debrief.py)"]
-    READ["One gpt-6.3-astra request reads the whole transcript\nWritten first: outcome + headline\nThen: 1-3 moments with thoughts + trick"]
+    READ["gpt-6.3-astra (primary) reads the whole transcript\nWritten first: outcome + headline\nThen: 1-3 moments with thoughts + trick\nsarvam-105b (secondary) completes what is missing"]
   end
 
   C_UI <--> ModeA
@@ -353,7 +353,7 @@ The character decides when the conversation is over, the way a person would. The
 
 **After the goodbye the line stays open** for `goodbye_pause_seconds` (`1.5`), so its last word is heard and the player can still speak (`hang_up` in [`agent/main.py`](../agent/main.py)). If they do, even over the goodbye, the character gets one note (`after_goodbye`): if it was only a "bye" back, hang up without another goodbye, otherwise answer and the call goes on. The goodbye after a long silence works the same way.
 
-Two technical safeguards stay in code, because nobody may be there: the existing silence steps (check-in, second check-in, goodbye after about `35s`), and one nudge to wrap up naturally at 20 minutes. That nudge and the note above are the only things code ever tells them during a call.
+Two technical safeguards stay in code, because nobody may be there: the silence steps (they pick the conversation back up, then check in, then say goodbye after about `32s`), and one nudge to wrap up naturally at 20 minutes. That nudge and the note above are the only things code ever tells them during a call.
 
 #### Knowing When the Player Has Finished
 LiveKit's cloud end-of-turn detector listens for whether the player *sounds* finished, so a pause to think isn't answered (`turns:` in [`agent/config.yaml`](../agent/config.yaml)). Finished: reply after `0.6s`. Not finished: wait up to `2s`.
@@ -371,6 +371,8 @@ LiveKit's cloud end-of-turn detector listens for whether the player *sounds* fin
 
 #### Speech, Language, 3-Way Player Gender & Configurable Per-Avatar Voice Map
 - **Natural Speech (`k2`):** Zero forced catchphrases or caricatured accents; sparse caller-name use; dynamic `sarvam.TTS` switching (`en-IN` default for English digit pronunciation ↔ `hi-IN` when most of the words in a reply are Hindi).
+- **Only words reach the voice ([`agent/speech.py`](../agent/speech.py)):** Bulbul reads a row of dots out loud as "ellipsis". The prompts ban dots, dashes, brackets and quote marks, and `speakable_reply` cleans every reply as it is written, before the voice, the character's memory and the logs see it. Dots and dashes become a comma or a full stop.
+- **Half of the conversation is theirs:** the prompt asks characters to be curious, give a view, and keep things going when the player says little. There is no fixed number of questions. After `7s` of silence they pick the conversation back up, and only the second time do they ask if the player is still there.
 - **3-Way Player Gender Rule (resolving Note `b2b`'s `Skip`):** `woman` → feminine Hindi verbs (`रही हो`); `man` → masculine (`रहे हो`); `none` (`Skip`) → polite gender-neutral Hindi phrasing (`आप` constructions & infinitives, zero guessed `रहा/रही` singular participles unless caller self-identifies in speech).
 - **Configurable Per-Avatar Voice Map in [`agent/config.yaml`](../agent/config.yaml):**
   Ten slots: the Creator friend, the three built-in characters and the 6 avatars. All were picked by ear on 29 Dec. Voices may be shared, but never between a woman and a man:
@@ -399,7 +401,7 @@ LiveKit's cloud end-of-turn detector listens for whether the player *sounds* fin
 
 ## 4. Evaluation: One Read of the Whole Call (`agent/debrief.py`)
 
-**Nothing is judged while the call is going on.** When it ends, one `gpt-6.3-astra` request reads the full transcript and returns everything the result and debrief need. The earlier per-reply thoughts, live moods and call state are gone: they doubled the requests, almost every mood came out as `unmoved`, and lines were judged without knowing how the call ended.
+**Nothing is judged while the call is going on.** When it ends, the primary model (`gpt-6.3-astra`) reads the full transcript in one request and returns everything the result and debrief need. The secondary model (Sarvam `sarvam-105b`) completes the debrief when any part of it is missing. The earlier per-reply thoughts, live moods and call state are gone: they doubled the requests, almost every mood came out as `unmoved`, and lines were judged without knowing how the call ended.
 
 ### 4.1 What Counts as Said (`agent/session.py`)
 1. **Split sentences count as one turn.** Player turns with no reply between them are joined.
@@ -408,10 +410,14 @@ LiveKit's cloud end-of-turn detector listens for whether the player *sounds* fin
 4. **`end_call` is the only tool.** A tool that rejects a yes would be too late, because the line is already being spoken.
 
 ### 4.2 The Request
-- **In:** the person (personality, what moves them, what shuts them down, their brush-off, the most they can agree to) and every line, numbered, with who said it. A pause of `3s+` before a player's line is included, for `Hold the silence`.
+- **In:** the person (personality, what moves them, what shuts them down, their brush-off, the most they can agree to) and every line, numbered, with who said it. A pause of `3s+` before a line is included, for `Hold the silence`. On the character's line, it means the player held the silence until the character broke it.
 - **Out:** `{ outcome, headline, moments: [{ line, mark, thoughts[3] }], next_time_trick }`, in that order. The prompt is `debrief` in `agent/config.yaml`.
 - **Streamed:** `call_ended` is sent as soon as `outcome` and `headline` are written, so the result doesn't wait for the moments.
-- **When it fails:** `12s` to write the headline, then as long again for the rest. Before the headline it is tried once more, then `debrief_failed` is sent and there is no result. After the headline it is not tried again, because a second answer could disagree with what is already on screen. **The app never guesses a result.**
+- **Two models:** `settings.debrief` and `settings.debrief_secondary` in `config.yaml`, with the same prompt and transcript. Either can be `openai` or `sarvam`.
+  - **No outcome or headline from the primary in `12s`:** the secondary reads the whole call and writes everything (`20s` to the headline, then as long again).
+  - **Outcome and headline, but no usable moment:** the secondary gets both as `already_shown`, plus the `debrief_finish` prompt, and writes only the moments and trick. Code ignores any other outcome it gives, because the player has already seen the first one.
+  - **Nothing from either:** `debrief_failed`. **The app never guesses a result.**
+- **Saved with the call:** `internal.debrief_written_by` and `internal.debrief_problems` say which model wrote what, and why an answer couldn't be used.
 
 ### 4.3 Outcome & Headline (Notes `e1`, `e7`, `k1`, `g3`)
 Code maps each outcome to its color, so the two can never disagree. Call length plays no part.

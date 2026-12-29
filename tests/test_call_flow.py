@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from io import StringIO
 from types import SimpleNamespace
 
@@ -43,7 +44,7 @@ def rig(monkeypatch, tmp_path, settings):
         return True
 
     async def read_call(call, _settings, *, on_result, trace_out):
-        trace_out["tries"] = 1
+        trace_out.update(tries=1, result_by="big", moments_by="small", problems=["big: no moments"])
         if call.test_outcome:
             on_result(call.test_outcome, "Meera will pitch 20%.")
         return call.test_answer
@@ -106,6 +107,24 @@ async def test_result_then_debrief_and_only_public_data_is_served(rig):
     assert status == 200 and public["status"] == "debrief_ready"
     assert public["debrief"]["moments"][0]["player_quote"] == "I want 20%"
     assert "worry" not in json.dumps(public) and "turns" not in public
+    inside = rig.store.read_record(SID)["internal"]
+    assert inside["debrief_written_by"] == {"result": "big", "moments": "small"}
+    assert inside["debrief_problems"] == ["big: no moments"]
+
+
+def test_a_silence_they_break_is_kept_and_then_starts_again(rig):
+    agent, call = rig.agent, rig.call
+    agent._quiet_since = time.monotonic() - 5
+    agent.on_speaking_first()  # the hello: nobody was being quiet yet
+    agent.on_reply_heard("Hello?", False)
+    assert "silence_before_s" not in call.transcript[-1]
+    exchange(call, "I want to resign", "Hmm.")
+    agent._quiet_since = time.monotonic() - 7
+    agent.on_speaking_first()
+    agent.on_reply_heard("When did you decide this?", False)
+    assert call.transcript[-1]["silence_before_s"] == 7.0
+    agent.on_player_started_speaking()
+    assert agent._silence_before == 0.0
 
 
 @pytest.mark.asyncio

@@ -106,6 +106,7 @@ class DevTracer:
             "tts": f"{settings.voices.model} ({speaker})",
             "character": f"{settings.character.model} ({settings.character.effort})",
             "debrief": f"{settings.debrief.model} ({settings.debrief.effort})",
+            "debrief_secondary": f"{settings.debrief_secondary.model} ({settings.debrief_secondary.effort})",
         }
         self._emit(
             "call_start",

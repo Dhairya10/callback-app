@@ -4,7 +4,7 @@
 
 Callback is a voice app for practising hard conversations in Hindi, Hinglish or English. You call Meera (HR), Papa or Rajesh (your boss), or create someone you know. After the call you see how it went and what they were thinking.
 
-It runs on **LiveKit** (calls), **Sarvam AI** (`saaras:v4` speech to text, `bulbul:v4-flash` voices, transliteration) and **OpenAI** (`gpt-6.2-sol` for the character, `gpt-6.3-astra` for the result, the debrief and created characters).
+It runs on **LiveKit** (calls), **Sarvam AI** (`saaras:v4` speech to text, `bulbul:v4-flash` voices, transliteration, and `sarvam-105b` as the secondary debrief model) and **OpenAI** (`gpt-6.2-sol` for the character, `gpt-6.3-astra` for the result, the debrief and created characters).
 
 The full design is in [the v2 spec](docs/Callback%20v2%20%E2%80%94%20Implementation%20%26%20Evaluation%20Spec.md).
 

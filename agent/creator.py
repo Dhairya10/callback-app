@@ -43,6 +43,7 @@ from .rtc_utils import (
 )
 from .sealing import open_sheet, seal_sheet
 from .session import utc_now_iso
+from .speech import speakable_reply
 from .store import SessionStore
 from .transliterate import Transliterator
 from .trace import DevTracer
@@ -498,6 +499,9 @@ class CreatorVoiceAgent(Agent):
         return task
 
     # -- speaking ------------------------------------------------------------
+
+    def llm_node(self, chat_ctx: Any, tools: list, model_settings: ModelSettings) -> AsyncIterable[Any]:
+        return speakable_reply(Agent.default.llm_node(self, chat_ctx, tools, model_settings))
 
     async def tts_node(self, text: AsyncIterable[str], model_settings: ModelSettings) -> AsyncIterable[rtc.AudioFrame]:
         """Lines are short, so wait for the whole one: the screen must match the voice word for word."""

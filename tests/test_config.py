@@ -50,6 +50,8 @@ def test_life_facts_and_voices_reach_the_call():
         ("    woman_older: shalini_enhi_companion\n", "", "voices.avatars.woman_older is missing"),
         ("max_questions: 6", "max_questions: six", "should be a number, 0 or more, not 'six'"),
         ("max_questions: 6", "max_question: 6", "settings.creator.max_question isn't a setting"),
+        ("  debrief_secondary:               # completes the debrief when any part of it is missing\n    provider: sarvam", "  debrief_secondary:\n    provider: sarvm", "settings.debrief_secondary.provider should be openai or sarvam"),
+        ("effort: low\n\n  debrief:", "effort: low\n    provider: sarvam\n\n  debrief:", "settings.character.provider should be openai, not"),
         ("  creator_closing:", "  creator_closng:", "lines.creator_closing is missing"),
         ("    what_moves_them: >-", "    what_move_them: >-", "characters.meera.what_moves_them is missing"),
         ("    name: Meera", "   name: Meera", "isn't valid YAML near line"),

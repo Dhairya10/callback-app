@@ -13,6 +13,8 @@ from typing import Any, Dict, List, Mapping, Optional
 
 import yaml
 
+from .speech import speakable
+
 CONFIG_PATH = Path(__file__).resolve().parent / "config.yaml"
 
 BUILT_IN_IDS = ("meera", "papa", "rajesh")
@@ -79,7 +81,7 @@ class CallSettings:
 @dataclass
 class SilenceSettings:
     mic_check: float = 6.0
-    check_in: float = 10.0
+    check_in: float = 7.0
     second_check: float = 12.0
     goodbye: float = 13.0
     vad_min_silence_ms: int = 250
@@ -134,6 +136,7 @@ class Settings:
     stt: STTSettings = field(default_factory=STTSettings)
     character: ModelSettings = field(default_factory=ModelSettings)
     debrief: ModelSettings = field(default_factory=lambda: ModelSettings("openai", "gpt-6.3-astra", "medium", 12.0))
+    debrief_secondary: ModelSettings = field(default_factory=lambda: ModelSettings("sarvam", "sarvam-105b", "low", 20.0))
     creation: ModelSettings = field(default_factory=lambda: ModelSettings("openai", "gpt-6.3-astra", "medium", 30.0))
 
 
@@ -176,6 +179,7 @@ _PROMPT_WORDS: Dict[str, str] = {
     "update_character": "answer_format* hidden_sheet_guide* max_home_line",
     "hidden_sheet_guide": "",
     "debrief": "answer_format*",
+    "debrief_finish": "",
 }
 _CALL_LINES = ("no_sound", "check_in", "second_check", "goodbye")
 _LINE_WORDS: Dict[str, str] = {
@@ -304,6 +308,12 @@ def _build_settings(raw: Mapping[str, Any], problems: List[str]) -> Settings:
             problems.append(f"settings.{name} isn't a group of settings. Check the spelling.")
             continue
         setattr(settings, name, _section(getattr(settings, name), group, f"settings.{name}", problems))
+    for name in groups:
+        model = getattr(settings, name)
+        # Only the debrief knows how to ask Sarvam.
+        allowed = ("openai", "sarvam") if name.startswith("debrief") else ("openai",)
+        if isinstance(model, ModelSettings) and model.provider not in allowed:
+            problems.append(f"settings.{name}.provider should be {' or '.join(allowed)}, not {model.provider!r}.")
     return settings
 
 
@@ -461,7 +471,7 @@ def custom_character_sheet(custom: Mapping[str, Any], hidden: Optional[Mapping[s
         relation=f"the caller's {role.lower()}" if role else "someone the caller knows well",
         personality=str(custom.get("description") or "").strip()[:1000],
         how_they_talk=text("how_they_talk", ""),  # sheets saved before this field existed don't have it
-        sample_lines=items("sample_lines", 5),
+        sample_lines=[line for line in map(speakable, items("sample_lines", 5)) if line],  # they copy how these look
         when_brought_up=text("when_brought_up", "You make light of it at first."),
         when_pushed=text("when_pushed", "You give reasons why it isn't that simple."),
         worry_underneath=text("worry_underneath", "Being blamed, or losing something you care about."),
@@ -488,8 +498,8 @@ def greeting_instructions(player: PlayerProfile) -> str:
 
 def pick_greeting(text: str, rng: Optional[random.Random] = None) -> str:
     """One of the hellos they wrote. Asking for several is what makes them differ from call to call."""
-    lines = [re.sub(r"^\s*(?:\d+[.)]|[-•*])\s*", "", line).strip(" \"“”") for line in (text or "").splitlines()]
-    return (rng or random).choice([line for line in lines if line] or [fixed_line("greeting_backup")])
+    lines = [re.sub(r"^\s*(?:\d+[.)]|[-•*])\s*", "", line) for line in (text or "").splitlines()]
+    return (rng or random).choice([line for line in map(speakable, lines) if line] or [fixed_line("greeting_backup")])
 
 
 def build_character_system_prompt(sheet: CharacterSheet, player: PlayerProfile) -> str:

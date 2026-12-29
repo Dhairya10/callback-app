@@ -63,7 +63,10 @@ class SessionStore:
                 "models": {
                     "character": settings.character.model,
                     "debrief": settings.debrief.model,
+                    "debrief_secondary": settings.debrief_secondary.model,
                 },
+                "debrief_written_by": {"result": session.result_by, "moments": session.moments_by},
+                "debrief_problems": session.debrief_problems,
                 "transcript": session.transcript,
                 "turns": [t.to_internal_dict() for t in session.turns],
                 "log": session.log,

@@ -79,6 +79,9 @@ class CallSession:
     result_payload: Optional[Dict[str, Any]] = None
     debrief: Optional[Dict[str, Any]] = None
     debrief_tries: int = 0
+    result_by: Optional[str] = None  # the model that wrote the outcome and headline
+    moments_by: Optional[str] = None  # the model that wrote the moments
+    debrief_problems: List[str] = field(default_factory=list)  # why a model's answer couldn't be used
     status: str = "in_progress"  # in_progress | ended | debrief_ready | debrief_failed
 
     @property
@@ -114,7 +117,7 @@ class CallSession:
 
     # -- what they reply -----------------------------------------------------
 
-    def add_heard_reply(self, text: str) -> Optional[TurnRecord]:
+    def add_heard_reply(self, text: str, silence_before_s: float = 0.0) -> Optional[TurnRecord]:
         """
         Save what the player actually heard. Returns the turn it belongs to, or None for lines that
         aren't replies (the opening, silence check-ins).
@@ -128,7 +131,10 @@ class CallSession:
                     seg.heard = heard
                     self.transcript.append({"who": "character", "text": heard, "turn": turn.turn_index})
                     return turn
-        self.transcript.append({"who": "character", "text": heard, "turn": None})
+        line: Dict[str, Any] = {"who": "character", "text": heard, "turn": None}
+        if self.turns and silence_before_s:
+            line["silence_before_s"] = round(silence_before_s, 1)
+        self.transcript.append(line)
         return None
 
     def settle_last_reply(self) -> None:
