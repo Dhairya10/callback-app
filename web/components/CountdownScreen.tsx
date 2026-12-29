@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { spokenName, type Person } from "@/lib/characters";
+import { copy, fill } from "@/lib/copy";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { FaceArtwork, PORTRAIT } from "./CharacterAvatar";
 
@@ -122,7 +123,7 @@ export function CountdownScreen({
       <div ref={panelRef} className="countdown-panel" style={{ backgroundColor: person.color }}>
         <div className={`countdown-words ${leaving ? "is-gone" : ""}`}>
           <p className="countdown-label" role="status">
-            Calling {spokenName(person.name)} in
+            {fill(copy.call.countdown, { name: spokenName(person.name) })}
           </p>
           <span key={digit} className={`countdown-digit ${leaving ? "is-gone" : ""}`} aria-live="assertive">
             {digit}
@@ -139,7 +140,7 @@ export function CountdownScreen({
       </div>
       <div className={`countdown-footer ${leaving ? "is-gone" : ""}`}>
         <button type="button" className="btn-outline" onClick={onCancel} disabled={leaving}>
-          Cancel
+          {copy.buttons.cancel}
         </button>
       </div>
     </main>

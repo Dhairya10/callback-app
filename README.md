@@ -15,10 +15,9 @@ The full design is in [the v2 spec](docs/Callback%20v2%20%E2%80%94%20Implementat
 ```text
 sarvam-app/
 ├── agent/                 # Python voice agent, results and debrief, private server on :8082
-│   ├── life_facts.yaml    # Personal details of Meera, Papa and Rajesh. Edit freely
-│   ├── settings.yaml      # Voices, models, timings
-│   └── scenarios/         # The rest of each built-in character
+│   └── config.yaml        # Characters, life facts, voices, prompts, models, timings
 ├── web/                   # Next.js app
+│   └── copy.json          # Every word and button label on the screens
 ├── tools/                 # Local call inspector (http://127.0.0.1:8090)
 ├── tests/                 # Offline tests, no API calls
 └── docs/                  # Spec and diagrams
@@ -76,14 +75,21 @@ Open the `trycloudflare.com` link it prints on your phone.
 
 ## 3. Change things without code
 
-Restart the voice agent after any change.
+There are two files:
+
+- **[`agent/config.yaml`](agent/config.yaml)**: anything a person says or thinks, plus settings. Restart the voice agent after a change. A typo stops it from starting and tells you what to fix.
+- **[`web/copy.json`](web/copy.json)**: anything printed on a screen. Reload the page after a change, or rebuild if the app is deployed.
+
+Keep the words in curly brackets, like `{name}`. The app fills them in.
 
 | To change | Edit |
 |---|---|
-| Life facts | [`agent/life_facts.yaml`](agent/life_facts.yaml) |
-| Voices, one per person and one per avatar | `voices` in [`agent/settings.yaml`](agent/settings.yaml) |
-| Models, silence timings, how long to wait for someone to finish (`turns`), the 20-minute nudge to wrap up | [`agent/settings.yaml`](agent/settings.yaml) |
-| What moves each character, and what they can agree to | [`agent/scenarios/`](agent/scenarios/) |
+| Meera, Papa and Rajesh: life facts, voice, what moves them, what they can agree to | Section 1 of `agent/config.yaml` |
+| Voices for the six avatars and the friend who helps create a character | Section 1 of `agent/config.yaml` |
+| Lines that are always said word for word, like the friend's goodbye | Section 2 of `agent/config.yaml` |
+| Prompts | Section 3 of `agent/config.yaml` |
+| Models, silence timings, how long to wait for someone to finish (`turns`), the pause before a trick video replays (`tricks`) | Section 4 of `agent/config.yaml` |
+| Headings, buttons, error messages, trick titles | `web/copy.json` |
 | Ringtone | Replace [`web/public/audio/ringtone.mp3`](web/public/audio/ringtone.mp3) |
 
 To hide "Someone else?", set `NEXT_PUBLIC_ENABLE_CUSTOM_CHARACTERS=0` in `web/.env.local` and rebuild the web app.
@@ -100,39 +106,6 @@ npm --prefix web run build
 
 ---
 
-## 5. Deploy to Fly.io (Singapore)
+## 5. Deploy to Fly.io
 
-### Voice agent (`sarvam-agent`, private, with a 1 GB volume)
-
-```bash
-cd agent
-fly launch --no-deploy --copy-config
-fly volumes create sessions_data --region sin --size 1
-fly secrets set \
-  LIVEKIT_URL=... LIVEKIT_API_KEY=... LIVEKIT_API_SECRET=... \
-  SARVAM_API_KEY=... OPENAI_API_KEY=... POSTHOG_API_KEY=... \
-  SHEET_SECRET="$(openssl rand -base64 32)"
-fly deploy
-```
-
-- Set `SHEET_SECRET` once and don't change it. It locks each created character's hidden side, so a new value makes saved characters unreadable.
-- Don't set `DEV_TRACE` in production.
-- The agent has no public address. The web app reaches `:8082` over Fly's private network.
-
-### Web app (`callback-web`, public)
-
-```bash
-cd web
-fly launch --no-deploy --copy-config
-fly secrets set LIVEKIT_URL=... LIVEKIT_API_KEY=... LIVEKIT_API_SECRET=...
-fly deploy
-```
-
-PostHog and hiding "Someone else?" are set at build time, so pass them to the deploy: `fly deploy --build-arg NEXT_PUBLIC_POSTHOG_KEY=... --build-arg NEXT_PUBLIC_ENABLE_CUSTOM_CHARACTERS=0`.
-
-### Read production calls locally
-
-```bash
-fly ssh sftp get /data/sessions ./agent/logs/prod_sessions -a sarvam-agent
-uv run --project agent python tools/inspector.py --dir ./agent/logs/prod_sessions
-```
+See [docs/deployment.md](docs/deployment.md) for the full guide: setting up both apps, testing them, updating, costs and common problems.

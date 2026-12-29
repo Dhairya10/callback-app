@@ -12,7 +12,9 @@ from agent.config import (
     PlayerProfile,
     build_character_system_prompt,
     custom_character_sheet,
+    fixed_line,
     load_settings,
+    prompt,
 )
 from agent.guard import has_devanagari
 from agent.sealing import open_sheet, seal_sheet
@@ -22,7 +24,7 @@ from .helpers import SID, says
 
 HIDDEN = {k: f"value for {k}" for k in HIDDEN_TEXT_FIELDS} | {"sample_lines": ["Haan?", "Arre."], "life_facts": ["a", "b", "c"]}
 INTAKE = [
-    {"who": "app", "text": creator.OPENING_LINE},
+    {"who": "app", "text": fixed_line("creator_opening")},
     {"who": "you", "text": "Neha, she's on my team. She laughs things off and says yaar a lot"},
 ]
 GOOD = {
@@ -191,7 +193,55 @@ async def test_anything_else_is_never_asked_twice(settings, tmp_path):
     assert "last question" in (await note_after("Dramatic how?", "He shouts"))[0]
     agent.questions_asked = 3
     for line in ("Anything else about Abhishek?", "Ha, okay."):
-        assert await note_after(line, "No, that's it.") == [creator.ALREADY_ASKED_NOTE]
+        assert await note_after(line, "No, that's it.") == [prompt("creator_already_asked")]
+
+
+def on_a_call(agent, monkeypatch, sent):
+    """Speaks into `sent` instead of a room."""
+    from types import SimpleNamespace
+
+    async def rpc(_room, method, payload):
+        sent.append(method)
+        return True
+
+    async def say(line, allow_interruptions=True):
+        sent.append(line)
+
+    session = SimpleNamespace(
+        say=say,
+        current_speech=None,
+        interrupt=lambda force=False: None,
+        input=SimpleNamespace(set_audio_enabled=lambda _on: None),
+    )
+    monkeypatch.setattr(creator, "send_rpc", rpc)
+    monkeypatch.setattr(creator.CreatorVoiceAgent, "session", property(lambda _self: session))
+
+    async def write(_intake):
+        import asyncio
+
+        await asyncio.sleep(0.02)
+        sent.append("written")
+        return {"empty": False, "character": {"name": "Neha"}}
+
+    agent._write = write
+
+
+@pytest.mark.asyncio
+async def test_the_friend_says_goodbye_and_the_screen_moves_on_before_the_text_is_ready(settings, tmp_path, monkeypatch):
+    agent, sent = make_agent(settings, tmp_path), []
+    on_a_call(agent, monkeypatch, sent)
+    agent.intake.append({"who": "you", "text": "Neha, she's loud"})
+    await agent.wrap_up("complete")
+    assert sent == [fixed_line("creator_closing"), "creator_ended", "written", "character_created"]
+
+
+@pytest.mark.asyncio
+async def test_tapping_end_skips_the_goodbye(settings, tmp_path, monkeypatch):
+    agent, sent = make_agent(settings, tmp_path), []
+    on_a_call(agent, monkeypatch, sent)
+    agent.intake.append({"who": "you", "text": "Neha, she's loud"})
+    await agent.finish("player_ended")
+    assert sent == ["creator_ended", "written", "character_created"]
 
 
 # -- editing ----------------------------------------------------------------
@@ -283,5 +333,5 @@ def test_every_voice_works_and_fits_the_avatar(settings):
 def test_interview_rules_are_in_the_prompt(settings):
     text = creator.creator_instructions(PlayerProfile("Priya", "woman"), settings.creator.max_questions)
     assert "Got it. Anything" not in text and "in this order" not in text
-    for must in (creator.OPENING_LINE, "Save that for the call with", "at most 6 questions", "Whether it is a man or a woman"):
+    for must in (fixed_line("creator_opening"), "Save that for the call with", "at most 6 questions", "Whether it is a man or a woman"):
         assert must in text

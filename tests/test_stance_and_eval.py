@@ -5,8 +5,15 @@ import json
 
 import pytest
 
-from agent.config import BUILT_IN_IDS, build_character_system_prompt, greeting_instructions, load_settings, pick_greeting
-from agent.evaluation import build_wait_faces, clean_headline, judge_outcome
+from agent.config import (
+    BUILT_IN_IDS,
+    build_character_system_prompt,
+    greeting_instructions,
+    load_character,
+    load_settings,
+    pick_greeting,
+)
+from agent.evaluation import build_wait_faces, judge_outcome
 from agent.session import ReplySegment, compute_call_state, is_bare_apology
 from agent.thought import ThoughtAndTranslitService, parse_turn_eval
 
@@ -183,18 +190,49 @@ async def test_timeout_uses_the_call_state(settings, ev, expected):
     assert settings.outcome.timeout_seconds != 6 and load_settings().outcome.timeout_seconds == 6
 
 
-def test_headlines_are_fixed_without_changing_the_result():
+@pytest.mark.parametrize(
+    "bad",
+    ["Meera hung up on you.", "Meera ended the call.", "x" * 60, ""],
+)
+@pytest.mark.asyncio
+async def test_a_headline_that_cannot_be_shown_is_written_again(settings, bad):
     call = make_call()
-    assert clean_headline("Meera hung up on you.", "no_deal", call) == "Meera said no."
-    assert clean_headline("Meera ended the call.", "no_deal", call) == "Meera said no."
-    assert clean_headline("मीरा मान गई", "strong", call) == "Meera will take it to her boss."
-    assert clean_headline("x" * 60, "partial", call) == "Meera didn’t say yes."
-    assert clean_headline("You got 20%.", "strong", call) == "Meera will take it to her boss."
-    assert clean_headline("You got Friday off.", "strong", call) == "You got Friday off."
-    assert clean_headline("Meera was friendly.", "no_ask", call) == "You never asked for anything."
-    assert clean_headline("Meera will pitch 20% on Monday", "strong", call) == "Meera will pitch 20% on Monday."
-    for outcome in ("strong", "partial", "no_ask", "no_deal", "too_little"):
-        assert 1 <= len(clean_headline("", outcome, call)) <= 40
+    exchange(call, "Can you move my desk?", "Yes, by Friday.")
+    seen = []
+
+    async def model(instructions, payload):
+        seen.append((instructions, json.loads(payload)))
+        return {"outcome": "strong", "headline": bad} if len(seen) == 1 else {"headline": "Your desk moves by Friday"}
+
+    result, fallback = await judge_outcome(call, settings, caller=model)
+    assert result == {"outcome": "strong", "color": "green", "headline": "Your desk moves by Friday."} and not fallback
+    assert len(seen) == 2 and seen[1][1]["problem"] and seen[1][1]["how_it_ended"] == "strong"
+
+
+@pytest.mark.asyncio
+async def test_the_backup_headline_is_only_for_two_failures(settings):
+    call = make_call()
+    exchange(call, "Can you move my desk?", "Yes, by Friday.")
+    result, _ = await judge_outcome(call, settings, caller=says({"outcome": "strong", "headline": "x" * 60}))
+    assert result == {"outcome": "strong", "color": "green", "headline": "Meera said yes."}
+
+
+@pytest.mark.parametrize("text", ["You got Friday off.", "Meera was friendly.", "Your desk moves by Friday."])
+@pytest.mark.asyncio
+async def test_a_good_headline_is_never_touched(settings, text):
+    for outcome in ("strong", "partial", "no_ask", "no_deal"):
+        call = make_call()
+        exchange(call, "Hi, how are you?", "Good, you?")
+        seen = []
+        result, _ = await judge_outcome(call, settings, caller=says({"outcome": outcome, "headline": text}, seen))
+        assert result["headline"] == text and len(seen) == 1
+
+
+def test_no_character_assumes_a_topic():
+    """People can call about anything, so nobody has a ready-made result."""
+    for who in BUILT_IN_IDS:
+        text = build_character_system_prompt(load_character(who), make_call().player).lower()
+        assert not [w for w in ("salary", "raise,", "a raise", "5%", "nobody changes your mind") if w in text]
 
 
 @pytest.mark.asyncio
@@ -204,10 +242,10 @@ async def test_outcome_prompt_has_what_the_rules_need(settings):
     seen = []
     await judge_outcome(call, settings, caller=says({"outcome": "no_deal", "headline": ""}, seen))
     prompt, payload = seen[0]
-    assert "asking for 20% and settling on 15% is strong" in prompt
+    assert "It can be less than the caller first asked for" in prompt
     assert "main thing is still open" in prompt
     data = json.loads(payload)
-    assert "5%" in data["other_person"]["if_nothing_changes"]
+    assert set(data["other_person"]) == {"name", "who", "most_they_can_agree_to", "usual_brush_off"}
     assert [t["who"] for t in data["transcript"]] == ["caller", "Meera"]
 
 

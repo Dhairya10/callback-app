@@ -1,20 +1,11 @@
 "use client";
 
 import { Room, RoomEvent, Track, TrackEvent, type RemoteTrack, type RpcInvocationData } from "livekit-client";
+import { copy } from "./copy";
 
 /** What both voice sessions share: the mic check, the room, and the messages. */
 
-export const MESSAGES = {
-  calling: "Calling…",
-  allowMic: "Allow your mic to talk",
-  micBlocked: "Your mic is blocked. Allow it in your browser, then call again.",
-  micMissing: "We can’t find a mic. Plug one in, or try your phone.",
-  noSound: "We can’t hear you. Check your mic.",
-  lost: "Connection lost. Hold on…",
-  gaveUp: "We couldn’t reconnect. This call is over.",
-  offline: "Could not connect. Check your internet and try again.",
-  noAnswer: "Could not start the call. Please try again.",
-};
+export const MESSAGES = { ...copy.callProblems, calling: copy.call.calling };
 
 export type MicProblem = "blocked" | "missing";
 

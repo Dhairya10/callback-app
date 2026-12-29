@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Hanken_Grotesk, Newsreader } from "next/font/google";
+import { copy } from "@/lib/copy";
 import "./globals.css";
 
 const newsreader = Newsreader({
@@ -18,8 +19,8 @@ const hankenGrotesk = Hanken_Grotesk({
 });
 
 export const metadata: Metadata = {
-  title: "Callback",
-  description: "Practise the calls you keep putting off.",
+  title: copy.app.name,
+  description: copy.app.description,
 };
 
 export const viewport: Viewport = {

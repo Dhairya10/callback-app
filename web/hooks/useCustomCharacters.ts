@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CustomCharacter } from "@/lib/characters";
 import { loadCustomCharacters, saveCustomCharacters } from "@/lib/storage";
 
-const CALL_WAITS_MS = 10_000;
+const CALL_WAITS_MS = 25_000; // an update takes about 5 to 10 s
 
 /**
  * The characters the player made. A new name or avatar is just saved. New text also needs the
@@ -106,7 +106,7 @@ export function useCustomCharacters() {
     [find, patch, updateSheet]
   );
 
-  /** For a call: wait a little for an update, then go with whatever sheet there is. */
+  /** For a call: keep ringing until an update is in, then go with whatever sheet there is. */
   const latestForCall = useCallback(
     async (id: string): Promise<CustomCharacter | null> => {
       if (find(id)?.sheetText !== undefined) {

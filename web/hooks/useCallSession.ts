@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Room, RoomEvent } from "livekit-client";
 import {
   TRICKS_BY_ID,
-  spokenName,
   type CallResultPayload,
   type CustomCharacter,
   type DebriefMoment,
@@ -14,6 +13,7 @@ import {
   type PlayerProfile,
   type TrickId,
 } from "@/lib/characters";
+import { copy, withName } from "@/lib/copy";
 import { getDistinctId, trackEvent } from "@/lib/telemetry";
 import {
   MESSAGES,
@@ -53,7 +53,7 @@ function toResult(raw: Record<string, any>, durationSec: unknown): CallResultPay
   return {
     outcome: String(raw.outcome ?? ""),
     color: raw.color === "green" || raw.color === "red" ? raw.color : "amber",
-    headline: String(raw.headline || "They were just getting started."),
+    headline: String(raw.headline || copy.result.noHeadline),
     durationSec: Number(durationSec) || 0,
     debriefEligible: Boolean(raw.debriefEligible ?? raw.debrief_eligible),
     waitFaces: waitFaces.length ? waitFaces : ["unmoved"],
@@ -347,8 +347,7 @@ export function useCallSession(options: { onResult: (result: CallResultPayload) 
         });
         room.on(RoomEvent.Reconnected, () => {
           if (stale() || statusRef.current !== "live") return;
-          const back =
-            spokenName(person.name) === person.name ? `You’re back. ${person.name} is waiting.` : "You’re back. They’re waiting.";
+          const back = withName(copy.call.backOnline, copy.call.backOnlineNoName, person.name);
           setMessage(back);
           later(() => setMessage((m) => (m === back ? "" : m)), 3000);
         });

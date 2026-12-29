@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { copy } from "./copy";
 import { checkRateLimit } from "./rateLimit";
 
 /** Helpers for the API routes. Never import this from a component. */
@@ -36,7 +37,7 @@ export function tooManyRequests(req: NextRequest): NextResponse | null {
   if (limit.allowed) return null;
   return NextResponse.json(
     {
-      error: "You’ve made quite a few calls this hour. Take a short break and try again soon.",
+      error: copy.callProblems.tooManyCalls,
       retryAfterSeconds: limit.retryAfterSeconds,
     },
     { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } }

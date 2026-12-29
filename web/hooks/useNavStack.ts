@@ -28,6 +28,8 @@ export interface NavState {
   trickId?: TrickId;
   /** Which call a result belongs to, so Back never shows an older one's page with newer content. */
   callNo?: number;
+  /** Opened from "Not quite like Neha?", so the way out leads back to the thoughts. */
+  fromDebrief?: boolean;
 }
 
 type Entry = NavState & { depth: number };
@@ -40,6 +42,7 @@ const withNextMarks = (entry: Entry) => ({
   personId: undefined,
   trickId: undefined,
   callNo: undefined,
+  fromDebrief: undefined,
   ...entry,
 });
 

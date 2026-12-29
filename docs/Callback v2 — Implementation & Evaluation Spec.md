@@ -53,15 +53,15 @@ Everything stays inside a **single-page screen controller** ([web/app/page.tsx](
 ```mermaid
 flowchart TD
   WELCOME["WELCOME\n390px + 1280px Laptop"] -->|"Start (no profile)"| P_NAME["PROFILE_NAME\nWhat's your name? (<=20c)"]
-  WELCOME -.->|"Profile in localStorage"| HOME["HOME (Stacked Panels)\n[Saved] -> Meera -> Papa -> Rajesh\n+ 64px Someone else? · #45689E Tricks Bar"]
+  WELCOME -.->|"Profile in localStorage"| HOME["HOME (Stacked Panels)\n[Saved] -> Meera -> Papa -> Rajesh\nFixed: 64px Someone else? + #45689E Tricks Bar"]
   P_NAME -->|"Continue / Enter"| P_AVATAR["PROFILE_AVATAR\nWoman / Man / Skip"]
   P_AVATAR -->|"Tap tile or Skip"| HOME
 
   HOME -->|"Tap user avatar"| P_EDIT["PROFILE_EDIT\nHero portrait + Name + 3 radios"]
-  HOME -->|"Tap bottom bar"| TRICKS["TRICKS_CAROUSEL (1-4)\n4 looping MP4s + Got it"]
+  HOME -->|"Tap bottom bar"| TRICKS["TRICKS_CAROUSEL (1-4)\n4 MP4s, 2s pause before replay + Got it"]
   HOME -->|"Tap Someone else?"| C_CALL["1. CREATE_CALL (#262624 Voice Only)\nStart screen + green button, then the app speaks first: 'So, who do you want to talk about?'\nApp line + 5 white bars + red End"]
   C_CALL -->|"0 person words + End"| HOME
-  C_CALL -->|"Wrap or early End"| C_REV["2. CREATE_REVIEW (What we captured)\nAuto-saved to localStorage · #35525A face\nCALL {NAME} · Save for later"]
+  C_CALL -->|"Friend says bye, or early End"| C_REV["2. CREATE_REVIEW (What we captured)\nAuto-saved to localStorage · #35525A face\nCALL {NAME} · Save for later"]
   HOME -->|"Tap 3-dots on custom card"| C_DET["3. CREATE_DETAILS (Later)\nBack -> HOME · Pencil · CALL {NAME}"]
   C_REV <-->|"Tap Pencil"| C_EDIT["4. CREATE_EDIT / DELETE\n6 faces + Name + <=1000c text\nSave updates only what changed · Delete {Name}? -> HOME"]
   C_DET <-->|"Tap Pencil"| C_EDIT
@@ -78,11 +78,12 @@ flowchart TD
   PENDING -->|"Too little said"| SHORT["RESULT_SHORT\nBlack #0A0A0A\n'{Name} was just getting started.'"]
   PENDING -->|"Anything to judge"| RESULT["RESULT\nGreen / Amber (incl. No Ask) / Red\nAI <= 40-char outcome line"]
   RESULT -->|"Tap CTA"| WAIT["WAIT_REACT\nWhite ring + 3 waitFaces"]
-  WAIT -->|"debrief_ready"| DEBRIEF["DEBRIEF (Thoughts)\nQuotes + 3-step thoughts\n+ Next time, try (Amber/Red)\n+ Not quite like {Name}? (Custom)"]
+  WAIT -->|"debrief_ready"| DEBRIEF["DEBRIEF (Thoughts)\nQuotes + 3 thoughts\n+ Next time, try (Amber/Red)\n+ Not quite like {Name}? link (Custom)"]
   WAIT -->|"debrief_failed"| FAILED["WAIT_FAILED\nUnmoved face + Call again / Home"]
   RESULT -.->|"Fast-path if ready"| DEBRIEF
   DEBRIEF <-->|"Tap Next time, try"| TRICK_ONE["TRICK_SINGLE\n1 card · preserves scrollY"]
-  DEBRIEF -->|"Tap Not quite like {Name}?"| C_DET
+  DEBRIEF -->|"Tap Not quite like {Name}?"| C_EDIT
+  C_EDIT -->|"Save, when opened from DEBRIEF"| C_DET
 ```
 
 </details>
@@ -126,19 +127,19 @@ flowchart TD
    - **Header (`68px`):** `Callback` (`Newsreader 28px`) left; `44×44` circular user avatar (`aria-label="You, {name}. Change your name or gender"`) right → `PROFILE_EDIT`.
    - **Heading (`Newsreader 34px`):** `"Who do you want to call?"`
    - **Contact-Style Naming Rule (`b3`, `b4`):**
-     - `Home` titles read like saved phone contacts (`Meera (HR)`, `Papa`, `Rajesh (Boss)`, `Neha (Teammate)`). Titles `<= 13` characters use `Newsreader 32px/36px`; titles **`> 13` characters automatically step down to `26px`** so long role suffixes never clip.
+     - `Home` titles read like saved phone contacts (`Meera (HR)`, `Papa`, `Rajesh (Boss)`, `Neha (Teammate)`). Titles `<= 13` characters use `Newsreader 29px/34px`; longer ones use `22px/26px` and go onto a second line, so role suffixes aren't cut off. Phones up to `385px` wide use `25px` and `20px`.
      - **Every other screen in the app** (`Countdown`, `Calling`, `Call`, `Result`, `Waiting`, `Thoughts`, `CreateReview`, `CreateDetails`) uses **only the person's name without the parenthetical role** (`Meera`, `Papa`, `Rajesh`, `Neha`).
+   - **Every row reads left to right:** portrait SVG (from the left edge, at most `146px` tall), title and subtitle, then the `44×44` `#7BD88F` call badge on the right, centered in the row. The whole row is tappable.
    - **State A — No saved custom characters (`Main.dc.html`):**
-     - 3 stacked panels sharing flex height (`min-height: 172px` each, `gap: 10px`, entire panel tappable + `44×44` `#7BD88F` call badge bottom-left + bottom-right portrait SVG), always in this exact order:
+     - 3 rows sharing the free height (`min-height: 120px` each, `gap: 10px`), always in this exact order:
        1. **`Meera (HR)`** (`#3B4A5E`) — `"Always nice, never says yes"` (`aria-label="Call Meera, your HR. Always nice, never says yes"`)
        2. **`Papa`** (`#51435A`) — `"Always worried, never admits it"` (`aria-label="Call Papa. Always worried, never admits it"`)
        3. **`Rajesh (Boss)`** (`#564E49`) — `"Everything is urgent"` (`aria-label="Call Rajesh, your boss. Everything is urgent"`)
-     - Directly beneath `Rajesh (Boss)`: **`64px`-high `#262624` `Someone else?` row** (`52×52` `#5C5C57` two-faces badge + `"Someone else?"` + `"Create your own character"` + right chevron) → opens the `CREATE_CALL` start screen.
    - **State B — `1+` saved custom characters in `localStorage` (`HomeSaved.dc.html`):**
-     - Scrollable list where **all character panels are `180px` high**:
-       - User's saved custom characters first (**newest on top**, `#35525A` bg, `<= 32-char` AI character-first subtitle, + top-right `32×32` `rgba(10,10,10,0.55)` three-dots button `aria-label="Edit {Name}"` → `CREATE_DETAILS`),
-       - Followed by `Meera (HR)` → `Papa` → `Rajesh (Boss)`,
-       - Followed by the `64px` `#262624` `Someone else?` row (scrolls with the list).
+     - Scrollable list where **every row is `150px` high**:
+       - User's saved custom characters first (**newest on top**, `#35525A` bg, `<= 32-char` AI character-first subtitle, + a plain three-dots button in the top-right corner, `aria-label="Edit {Name}"` → `CREATE_DETAILS`),
+       - Followed by `Meera (HR)` → `Papa` → `Rajesh (Boss)`.
+   - **`Someone else?` row (`64px`, `#262624`, always pinned above the footer, in both states):** `52×52` `#5C5C57` two-faces badge + `"Someone else?"` + `"Create your own character"` + a plus icon → opens the `CREATE_CALL` start screen.
    - **Fixed Footer (`60px`, `#45689E`, always pinned):** `"4 tricks to try before you call"` + right chevron → `TRICKS_CAROUSEL`.
 
 ---
@@ -154,13 +155,16 @@ flowchart TD
      - **In-call status slot** (below `h1`, hidden when healthy): Reuses standard mic/connection messages (`g4`).
      - **Bottom control:** `72×72` `#D93D42` round End button (`aria-label="End the call"`, no text label beneath, **no confirmation sheet**).
    - **Transition out:**
-     - When the creator agent says `"Okay, here’s what I’ve got."` (or when the user taps `End` / loses connection after speaking at least one phrase about a person), the worker synthesizes the character and emits `character_created` RPC (with `:8082` HTTP fallback), opening `CREATE_REVIEW`.
+     - **The friend says goodbye first (`creator_closing` in `agent/config.yaml`):** `"Thanks, that's all I need. Next you'll see what I wrote down, and you can change anything. Bye!"` The worker starts writing the character while this line plays.
+     - **The call ends the moment the line does:** the worker sends the `creator_ended` RPC, the browser leaves the call and `CREATE_REVIEW` opens straight away. There is no separate waiting screen. Until `character_created` arrives (with `:8082` HTTP fallback), that screen shows grey lines where the text will be, and its buttons wait.
+     - Tapping `End`, or losing the connection, after saying at least one phrase about a person opens the same screen without the goodbye. Tapping `End` during the goodbye cuts it short.
      - **If the text can't be made (`c3`):** show `"We couldn’t create them this time."` with `Try again`. The conversation is kept, so nobody has to say it twice. The worker saves it to `store.py` before synthesis, and `Try again` re-runs synthesis from there.
      - If the user tapped `End` having said **nothing about anyone**, `character_created` returns `{ empty: true }` (or client aborts pre-pickup) → returns straight to `HOME` with nothing saved (`c3`).
 
 2. **`CREATE_REVIEW` (`CreateReview.dc.html` — `Create 2 · what we captured`, Note `c4`):**
    - **Auto-saves immediately** to `localStorage["callback_custom_characters_v2"]` on open so closing the tab loses nothing.
    - Top `236px` `#35525A` hero displaying the code-assigned portrait + top-right `44×44` `rgba(10,10,10,0.7)` pencil circle (`aria-label="Edit {Name}"` → `CREATE_EDIT`).
+   - The hero, name and buttons stay put. Only the description scrolls, fading out at its bottom edge.
    - `h1` (`Newsreader 52px`): `{Name}` (first name only, e.g., `"Neha"`; if unnamed, uses role `"Teammate"`; if neither was caught, `"No name yet"`).
    - `p` (`Newsreader 24px/34px`): Plain-sentence description strictly in the player's own words, English letters only (nothing tapped inline edits by accident—only the pencil edits).
    - Primary `56px` CTA: Phone icon + **`CALL {NAME}`** (or **`CALL THEM`** if `"No name yet"`) → `COUNTDOWN`.
@@ -168,16 +172,18 @@ flowchart TD
 
 3. **`CREATE_DETAILS` (`CreateDetails.dc.html` — `Later · from the three dots on Home`, Notes `c6`, `d6`):**
    - Identical to `CREATE_REVIEW` except: adds top-left Back arrow (`→ HOME`) and omits `Save for later`.
-   - Opened from the `3-dots` button on `HomeSaved` **and** from `"Not quite like {Name}?"` at the bottom of `Thoughts` (`DEBRIEF`).
+   - Opened from the `3-dots` button on `HomeSaved`, **and** after saving an edit that started from `"Not quite like {Name}?"` in `DEBRIEF`. Back then returns to `DEBRIEF`, at the same scroll position.
 
 4. **`CREATE_EDIT` (`CreateEdit.dc.html` — `Editing · from the pencil`, Note `c7`):**
    - Top bar (`56px`, stays pinned when mobile keyboard opens): `Cancel` (left; if any field was modified, prompts `"Discard your changes?"` with `[KEEP EDITING]` / `[DISCARD]`) and bold `Save` (right; disabled while `Name` or `Description` is empty).
    - `212px` `#35525A` live portrait preview.
-   - **6 circular `44px` face radios (`54px` selection ring):** Always shows **all 6 created-character faces**, ordered with the **3 faces of the current/guessed gender first**, followed by the 3 of the other gender (`c7`). Selecting a face updates the `212px` preview immediately; changing the avatar switches the character's TTS voice via the per-avatar voice map in `agent/settings.yaml` (§3.3) from the next call onward without altering the written description.
+   - **6 circular `44px` face radios (`54px` selection ring):** Always shows **all 6 created-character faces**, ordered with the **3 faces of the current/guessed gender first**, followed by the 3 of the other gender (`c7`). Selecting a face updates the `212px` preview immediately; changing the avatar switches the character's TTS voice via the per-avatar voice map in `agent/config.yaml` (§3.3) from the next call onward without altering the written description.
    - `#1E1E1C` card:
      - `<input aria-label="Name">` (`Newsreader 40px`, `maxLength={20}`).
      - `<textarea aria-label="What {Name} is like">` (`Newsreader 24px/34px`, `height: 272px`, scrollable, `maxLength={1000}`).
-   - **On `Save`:** Updates `localStorage` at once and returns to `CREATE_REVIEW` / `CREATE_DETAILS`.
+   - **Opened from the pencil:** `Save`, `Cancel` and Back return to `CREATE_REVIEW` / `CREATE_DETAILS`.
+   - **Opened from `"Not quite like {Name}?"` in `DEBRIEF`:** `Cancel` and Back return to `DEBRIEF`. `Save` opens `CREATE_DETAILS`, so the player can call the updated person. `DEBRIEF` keeps the name the call was made with.
+   - **On `Save`:** Updates `localStorage` at once.
      - **Only the name or avatar changed:** no AI call. The hidden sheet stays exactly as it was.
      - **The text changed:** calls `POST /api/character/edit`, which updates only the affected parts of the sheet (§3.1.4).
      - **`CALL {NAME}` tapped before the update is back:** `COUNTDOWN` runs as normal and `CALLING` waits for the new sheet, up to `10s`. If the update fails, the call uses the old sheet, and the update is retried the next time the character is opened or called.
@@ -202,10 +208,9 @@ flowchart TD
    - **`RESULT_SHORT` (too little was said to judge, whatever the length):** Black `#0A0A0A` background, `"{Name} was just getting started."`, `"Say a little more next time to see what {Name} was thinking."` *(proposed copy, replaces the one-minute line)*, **`CALL AGAIN`** (`#F2F2F0` solid) | **`HOME`** (outline). A clear yes or no always gets the full `RESULT`, even after 40 seconds.
    - **`RESULT` (every other call):** `#0F2E26` / `#38280C` / `#3A1214` bg + `"Call ended · MM:SS"` + `180×180` face + `<= 40-char` headline + `"SEE WHAT {NAME} WAS THINKING"`.
    - **`DEBRIEF` (`Thoughts`):**
-     - Header (`What {Name} was thinking`) + `1–3` chronological moments (quote with green highlight / amber underline / red underline + screen-reader `(worked) ` / `(missed) ` / `(hurt) ` + 3 escalating italic thoughts `18px → 21px → 26px`).
-     - **Callout banners above footer (`e4`, `d6`):**
-       1. `"Next time, try"` / `{Trick Name}` — shown **only on Amber or Red** (`→ TRICK_SINGLE`, which preserves `debriefScrollY` on return).
-       2. **`"Not quite like {Name}?"` / `"Add more about {her/him/them}"`** — shown **only for user-created characters** (on Green, Amber, and Red!). When *both* callouts appear (Amber/Red call with a created character), `"Next time, try"` renders first and `"Not quite like {Name}?"` renders directly underneath it (`d6`), linking to `CREATE_DETAILS`.
+     - Header (`What {Name} was thinking`) + `1–3` chronological moments (quote with green highlight / amber underline / red underline + screen-reader `(worked) ` / `(missed) ` / `(hurt) ` + 3 italic thoughts, all `20px`).
+     - **Below the thoughts (`e4`, `d6`):** the `"Next time, try"` / `{Trick Name}` banner, shown **only on Amber or Red** (`→ TRICK_SINGLE`, which preserves `debriefScrollY` on return).
+     - **Below the footer buttons:** a quiet underlined link, `"Not quite like {Name}?"`, shown **only for user-created characters**, on Green, Amber and Red. It opens `CREATE_EDIT`.
      - **Footer button polarity (`e3`):** the outcome color decides, on `DEBRIEF`, `WAIT_FAILED` and `RESULT_SHORT`, for created characters too. Green: `CALL AGAIN` outline + `HOME` solid `#F2F2F0`. **Amber and Red: `CALL AGAIN` solid `#F2F2F0` + `HOME` outline.**
 
 ---
@@ -262,7 +267,7 @@ flowchart LR
 ### 3.1 Mode A — Voice Character Creator (`agent/creator.py`, Notes `c1`–`c10`, `sc1`, `k7`)
 
 1. **Voice & Audio Setup:**
-   - The Creator friend's voice is set by `voices.creator` in [`agent/settings.yaml`](../agent/settings.yaml). It may be shared with a character: today it is Meera's.
+   - The Creator friend's voice is set by `voices.creator` in [`agent/config.yaml`](../agent/config.yaml). It may be shared with a character: today it is Meera's.
    - Configures longer thinking-pause endpointing (`endpointing={"mode": "fixed", "min_delay": 2.0, "max_delay": 3.5}` + silence steps: `8s` silence → speaks `"Take your time."`; `20s` additional silence → auto-wraps with what was captured).
    - Before every TTS utterance, converts any Devanagari words to clean English letters via `transliterate_to_roman()` and sends `perform_rpc("creator_prompt", {"text": english_letters_line})` so the browser's `Newsreader` `h1` matches what the app is saying word-for-word.
 
@@ -278,8 +283,8 @@ flowchart LR
      - Never ask `"man or woman?"` (use `"she"`/`"he"` only if stated or unambiguous from the name; otherwise use their name or `"they"`).
      - Never ask how they react in hard talks, how they get out of things, why they act that way, or what happened last time (unless the player volunteers a story on their own).
    - **Completion & Safety:**
-     - Once `{name, who, and 2–3 specific details}` are known, ask **once in the whole call** if there is anything else, in its own words → take the answer, say **`"Okay, here’s what I’ve got."`**, and invoke `@function_tool` `complete_intake()`.
-     - Hard ceiling of **6 questions maximum**—after 6 questions, wrap up immediately with `"Okay, here’s what I’ve got."`
+     - Once `{name, who, and 2–3 specific details}` are known, ask **once in the whole call** if there is anything else, in its own words → take the answer, and invoke `@function_tool` `complete_intake()`, which says the goodbye (`creator_closing`, §2.3).
+     - Hard ceiling of **6 questions maximum**—after 6 questions, wrap up immediately with the same goodbye
      - **Content refusal (`c3`):** If the subject isn't a person you could have a hard talk with, or is abusive/sexual, invoke `reject_subject()` to politely decline and ask if there is someone else.
 
 3. **Early-End Partial Capture & Single-Call Synthesis (`c3`, `c4`, `c9`, `k7`):**
@@ -336,8 +341,8 @@ Every rehearsal call is an ordinary phone call. The prompt ([agent/config.py](..
 | **What Moves Them *(Unique Win Key)*** | **Proof she can take to her boss** *(empathy alone fails)* | **Feeling heard first, *then* a plan** *(logic/numbers first fails)* | **Clear trade-offs, and staying firm** *(blame or pleading fails)* |
 | **What Shuts Them Down** *(first time: cold; again: a no)* | Comparing yourself to coworkers, sudden threats to quit | Being told he won’t understand (`"Aap nahi samjhoge"`) | Blame, or refusing work with no alternative |
 | **Polite Brush-Off (`Amber` Trap)** | `"Let’s revisit this next quarter."` | `"Wait for now, beta. We’ll talk in a few months."` | `"I’ll try."` |
-| **Can Agree To (`authority_ceiling`)** | Taking your case to her boss, **with your number and a date** (cannot approve an exception alone; normal policy leave she can) | His support, or a fixed time window to try it | A clear working rule, a new date, or one task less |
-| **Draft `life_facts` *(Color Only; Caller Wins on Shared Life; edit them in [`agent/life_facts.yaml`](../agent/life_facts.yaml), which wins over this table)*** | • Eight years in HR.<br>• Her boss turned down the last exception she asked for, because she had no proof.<br>• Her own promotion came a year late. | • Thirty years in the same company.<br>• Once said no to a job in another city, and still thinks about it.<br>• Walks every morning with two old friends. | • Manager for five years, with a team of nine.<br>• His own boss asks him for an update every morning.<br>• Used to do your job, and worked every weekend himself. |
+| **Can Agree To (`authority_ceiling`)** | Anything HR normally handles within policy, like leave. For anything bigger, taking it to her boss **with the details and a date** | Anything a father can really give, like his support, his help or a fixed time to try something | Anything a manager can really decide, like a clear working rule, a new date or one task less |
+| **Draft `life_facts` *(Color Only; Caller Wins on Shared Life; edit them in [`agent/config.yaml`](../agent/config.yaml), which wins over this table)*** | • Eight years in HR.<br>• Her boss turned down the last exception she asked for, because she had no proof.<br>• Her own promotion came a year late. | • Thirty years in the same company.<br>• Once said no to a job in another city, and still thinks about it.<br>• Walks every morning with two old friends. | • Manager for five years, with a team of nine.<br>• His own boss asks him for an update every morning.<br>• Used to do your job, and worked every weekend himself. |
 | **Voice (`bulbul:v4-flash`)** | `simran_enhi_customer` | `ratan_hi_customer_expressive` | `rahul_hi_conversational` |
 
 #### When They Go Cold, and How to Repair It
@@ -352,7 +357,7 @@ The character decides when the conversation is over, the way a person would, the
 Two technical safeguards stay in code, because nobody may be there: the existing silence steps (check-in, second check-in, goodbye after about `35s`), and one nudge to wrap up naturally at 20 minutes. It is the only thing code ever tells them during a call.
 
 #### Knowing When the Player Has Finished
-LiveKit's cloud end-of-turn detector listens for whether the player *sounds* finished, so a pause to think isn't answered (`turns:` in [`agent/settings.yaml`](../agent/settings.yaml)). Finished: reply after `0.6s`. Not finished: wait up to `2s`.
+LiveKit's cloud end-of-turn detector listens for whether the player *sounds* finished, so a pause to think isn't answered (`turns:` in [`agent/config.yaml`](../agent/config.yaml)). Finished: reply after `0.6s`. Not finished: wait up to `2s`.
 - **Our own cut-off (`finished_score: 0.12`):** LiveKit's cut-off for Hindi is 0.63, which made most finished Hinglish lines wait too. Chosen from 66 synthetic clips, so tune it by ear.
 - **Limits:** 7,500 checks a month are free, and there is also a per-minute limit. When either is hit, that call just uses the `0.6s` pause.
 - **The local backup model is off:** it needs over 300 MB, and the server has 512 MB.
@@ -365,7 +370,7 @@ LiveKit's cloud end-of-turn detector listens for whether the player *sounds* fin
 #### Speech, Language, 3-Way Player Gender & Configurable Per-Avatar Voice Map
 - **Natural Speech (`k2`):** Zero forced catchphrases or caricatured accents; sparse caller-name use; dynamic `sarvam.TTS` switching (`en-IN` default for English digit pronunciation ↔ `hi-IN` when most of the words in a reply are Hindi).
 - **3-Way Player Gender Rule (resolving Note `b2b`'s `Skip`):** `woman` → feminine Hindi verbs (`रही हो`); `man` → masculine (`रहे हो`); `none` (`Skip`) → polite gender-neutral Hindi phrasing (`आप` constructions & infinitives, zero guessed `रहा/रही` singular participles unless caller self-identifies in speech).
-- **Configurable Per-Avatar Voice Map in [`agent/settings.yaml`](../agent/settings.yaml):**
+- **Configurable Per-Avatar Voice Map in [`agent/config.yaml`](../agent/config.yaml):**
   Ten slots: the Creator friend, the three built-in characters and the 6 avatars. All were picked by ear on 29 Dec. Voices may be shared, but never between a woman and a man:
 
   ```yaml
@@ -418,7 +423,8 @@ Runs in background after each reply (`0ms` voice latency). It is the **only** so
 One LLM call (`gpt-6.3-astra`, running alongside `debrief.py` during the `#0A0A0A` `"Call ended"` hold) reads **what was actually said** and returns `{ outcome, headline }`. Code maps each outcome to its color, so the two can never disagree. Call length plays no part.
 
 - **Too little said:** the LLM may return `outcome = "too_little"` when there was no real conversation. That shows `RESULT_SHORT`. If the player never spoke at all, code sets this without an LLM call. A clear yes or no is never `too_little`.
-- **Got less than they asked for:** Green if they agreed to something specific that is better than where things stood (asked for 20%, settled on 15%). Amber if the main thing is still open. Red if they accepted what they'd have got anyway (the 5% everyone gets).
+- **Got less than they asked for:** Green if they agreed to something specific that is better than where things stood (asked for five days, settled on three). Amber if the main thing is still open. Red if they settled for something that was already the case or already on offer, going by what was said.
+- **Calls can be about anything,** so no character has a ready-made result or headline. The LLM works both out from the call.
 
 | Color | Outcome Slug | Exact Criterion (`e1`, `k1`) | Sample `<= 40-char` Headlines (`g3` & Artboards) |
 |---|---|---|---|
@@ -426,11 +432,9 @@ One LLM call (`gpt-6.3-astra`, running alongside `debrief.py` during the `#0A0A0
 | **AMBER** (`#38280C`) | `"partial"` \| `"no_ask"` | **(a) Vague promise / polite brush-off**, **(b) the main thing is still open**, OR **(c) never asked for anything (`"no_ask"`)**, including calls that stayed off topic. | • `"Meera will “see next quarter”."`<br>• `"Papa will think about it."`<br>• `"Rajesh said he’ll try."`<br>• **`"You never asked for anything."`** |
 | **RED** (`#3A1214`) | `"no_deal"` | **They refused**, **or you gave up what you wanted**. | • `"Meera said no."`<br>• `"Papa said no."`<br>• `"You’re keeping the job."`<br>• `"You agreed to work the weekend."` |
 
-**Python checks on the headline.** They may fix wording, but **never change the color**:
-   - **Authority wording:** Meera taking a case to her boss is `"Meera will pitch 20% on Monday."`, never `"You got 20%."` (normal policy leave she can approve, per `k3`).
-   - **No-ask explicit headline:** When `outcome == "no_ask"`, the headline says no ask was made (default `"You never asked for anything."`).
-   - **Zero hang-up words (`e1`):** Scrubs `\b(hung\s+up|hang\s+up|ended\s+the\s+call|cut\s+the\s+call|dropped|disconnected|walked\s+away)\b`.
-   - **`<= 40` chars & pure English letters:** Enforces `1 <= len(headline) <= 40` and Roman script check.
+**Checks on the headline.** They **never change the color**:
+   - **What is checked:** 1 to 40 characters, English letters only, and no hang-up words (`e1`), like "hung up" or "ended the call".
+   - **If it fails, the LLM writes it again,** once, knowing what was wrong (`rewrite_headline` in `agent/config.yaml`, up to `4s`). If that fails too, a plain backup is shown, like `"{Name} said yes."`
    - **`6s` timeout:** v1 debriefs on this model took 3.2–4.2s, so a 2.5s limit would often fall back. On timeout, use `session.state`: `agreed` → Green (`"{Name} said yes."`), `refused` → Red (`"{Name} said no."`), otherwise Amber (`"{Name} didn’t say yes."`).
 
 ### 4.4 Layer 3 — Debrief Selector (`agent/debrief.py`, Notes `e3`, `e4`, `d6`)
@@ -470,15 +474,15 @@ One LLM call (`gpt-6.3-astra`, running alongside `debrief.py` during the `#0A0A0
 ## 6. File-by-File Implementation Plan & Verification Matrix
 
 ### 6.1 Python Voice Worker (`agent/`)
-1. **`agent/scenarios/meera.yaml`, `papa.yaml`, `rajesh.yaml` *(retiring `raise.yaml` & `deposit.yaml`)*:** Encode the `k3`, `k4`, `k5` character sheets: first reactions, sample lines, brush-offs, and authority ceilings. The draft `life_facts` live on their own in `agent/life_facts.yaml`, so they can be edited without touching anything else.
+1. **[agent/config.yaml](../agent/config.yaml):** The one file for everything a person says or thinks: the three `k3`, `k4`, `k5` character sheets with their `life_facts` and voices, the avatar voices, the fixed lines, every prompt, and the settings. A mistake in it stops the agent from starting, with a message that says what to fix. The answer formats the code reads back stay in code. Words printed on screens are in [web/copy.json](../web/copy.json) instead.
 2. **`agent/creator.py` *(New)*:** `CreatorVoiceAgent` (`2.0s` endpointing, `8s`/`28s` silence timers, `creator_prompt` RPC, easy question prompt with `NEVER ASK` rules & 6-question cap, interim STT capture on early `End`, `gpt-6.3-astra` single-call synthesizer, deterministic `pick_avatar_face()`, AES-256-GCM `sealedSheet` crypto, and `:8082/characters/resynthesize` handler).
-3. **[agent/config.py](../agent/config.py) & [agent/settings.yaml](../agent/settings.yaml):** Unified `CharacterSheet` loader (built-in YAML or decrypted `sealedSheet`), 3-way Hindi gender grammar (`woman`, `man`, `none`), and the 10-slot per-avatar `voices:` config map (`creator`, `meera`, `papa`, `rajesh`, and `avatars.{woman_young..man_older}` initialized with working placeholder speaker IDs for manual YAML selection).
-4. **`agent/evaluation.py` *(New)*, [agent/thought.py](../agent/thought.py), [agent/debrief.py](../agent/debrief.py), [agent/main.py](../agent/main.py):** Mode router (`mode == "create"` vs `"call"`), call state (§4.1), `end_call` as the only tool, replies saved from `conversation_item_added`, live `face_updated` RPC, parallel Layer 2 + Layer 3 evaluation, retirement of `judge.py` / `rules.py`, and removal of the 10-min cut-off and of `min_debrief_seconds` / `minDebriefSec` everywhere (`config.py`, `settings.yaml`, `store.py`, `useCallSession.ts`, `OutcomeFlow.tsx`, `scenarios.ts`). Keep the text helpers in `guard.py` (`clean_roman_text`, `fallback_romanize`, `has_devanagari`), which `thought.py` and `debrief.py` use; its offer rewriting goes. Update `trace.py`, `tools/inspector.py` and the v1 tests that import retired code.
+3. **[agent/config.py](../agent/config.py):** Reads and checks `config.yaml`. Unified `CharacterSheet` loader (built-in YAML or decrypted `sealedSheet`), 3-way Hindi gender grammar (`woman`, `man`, `none`), and the 10-slot per-avatar `voices:` config map (`creator`, `meera`, `papa`, `rajesh`, and `avatars.{woman_young..man_older}` initialized with working placeholder speaker IDs for manual YAML selection).
+4. **`agent/evaluation.py` *(New)*, [agent/thought.py](../agent/thought.py), [agent/debrief.py](../agent/debrief.py), [agent/main.py](../agent/main.py):** Mode router (`mode == "create"` vs `"call"`), call state (§4.1), `end_call` as the only tool, replies saved from `conversation_item_added`, live `face_updated` RPC, parallel Layer 2 + Layer 3 evaluation, retirement of `judge.py` / `rules.py`, and removal of the 10-min cut-off and of `min_debrief_seconds` / `minDebriefSec` everywhere (`config.py`, `config.yaml`, `store.py`, `useCallSession.ts`, `OutcomeFlow.tsx`, `scenarios.ts`). Keep the text helpers in `guard.py` (`clean_roman_text`, `fallback_romanize`, `has_devanagari`), which `thought.py` and `debrief.py` use; its offer rewriting goes. Update `trace.py`, `tools/inspector.py` and the v1 tests that import retired code.
 
 ### 6.2 Next.js Frontend (`web/`)
 1. **[web/components/CharacterAvatar.tsx](../web/components/CharacterAvatar.tsx):** Extract all **54 drawn expression SVGs** (`Meera`, `Papa`, `Rajesh` + 6 created-character faces on `#35525A`) + `PlayerAvatar` (`Woman`, `Man`, `Initial`) + `SomeoneElseBadge` (two overlapping faces on `#5C5C57`).
-2. **`ProfileScreens.tsx`, `HomeScreen.tsx` (`Main` & `HomeSaved`), `CreateCharacterScreens.tsx` (`CreateCall`, `CreateReview`, `CreateDetails`, `CreateEdit`, `CreateDeleteSheet`), `CountdownScreen.tsx`, `CallScreen.tsx`, `OutcomeFlow.tsx` (incl. `"Not quite like {Name}?"`), `TricksScreen.tsx` (`carousel` & `single`):** Implement all 44 artboards, Web Audio 5-bar equalizer, keyboard-aware `Delete {Name}` visibility, `> 13-char` `26px` contact-title rule, and `localStorage` persistence.
-3. **API Routes (`/api/token`, `/api/character/edit`, `/api/debrief/[sessionId]`):** Dual-mode token minting + `:8082` edit/recovery proxies.
+2. **`ProfileScreens.tsx`, `HomeScreen.tsx` (`Main` & `HomeSaved`), `CreateCharacterScreens.tsx` (`CreateCall`, `CreateReview`, `CreateDetails`, `CreateEdit`, `CreateDeleteSheet`), `CountdownScreen.tsx`, `CallScreen.tsx`, `OutcomeFlow.tsx` (incl. `"Not quite like {Name}?"`), `TricksScreen.tsx` (`carousel` & `single`):** Implement all 44 artboards, Web Audio 5-bar equalizer, keyboard-aware `Delete {Name}` visibility, `> 13-char` contact-title rule, and `localStorage` persistence.
+3. **API Routes (`/api/token`, `/api/character/edit`, `/api/character/retry`, `/api/debrief/[sessionId]`, `/api/settings`):** Dual-mode token minting + `:8082` edit/recovery proxies. `/api/settings` gets only the trick replay pause from the agent (`GET /app-settings`); prompts and hidden sheets never reach the browser.
 
 ### 6.3 Automated Tests & 3×3 Multi-Topic Acceptance Suite (`tests/` & `scripts/`)
 - **`tests/test_creator.py`:** Deterministic `pick_avatar_face()` matrix (`gender` × `age` × `used_face_ids` skip logic), `<= 32c` `home_line` check, early-End partial-utterance preservation, 0-word empty abort, `sealedSheet` AES-256-GCM roundtrip, and `CreateEdit`: name or avatar change makes no LLM call, a text change leaves unaffected fields identical, deleted text does not come back.

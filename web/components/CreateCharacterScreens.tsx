@@ -10,14 +10,12 @@ import {
   type CustomCharacter,
   type CustomFaceId,
 } from "@/lib/characters";
+import { copy, fill, withName } from "@/lib/copy";
 import type { CreateStatus } from "@/hooks/useCreateSession";
 import { FaceArtwork, HERO, RoundFace } from "./CharacterAvatar";
 import { PencilIcon, PhoneIcon } from "./Icons";
 import { BackButton } from "./ProfileScreens";
 import { Sheet } from "./Sheet";
-
-const INTRO = "Tell us about them on a quick call.";
-const INTRO_DETAIL = "A few easy questions. It takes about a minute.";
 
 const BAR_HEIGHTS = [22, 40, 56, 40, 22];
 const BAR_WEIGHTS = [0.8, 0.95, 1, 0.9, 0.75];
@@ -80,16 +78,18 @@ export function CreateCallScreen({
   onTryAgain: () => void;
   onGoHome: () => void;
 }) {
+  if (status === "writing") return <CharacterTextScreen character={null} review />;
+
   const waiting = status === "idle" || status === "failed"; // for the tap on the green button
   const unwritten = status === "unwritten";
   const beforeTalking = waiting || status === "connecting";
-  const text = unwritten ? "We couldn’t create them this time." : beforeTalking ? INTRO : line;
-  const smallLine = status === "idle" ? INTRO_DETAIL : message;
+  const text = unwritten ? copy.create.failed : beforeTalking ? copy.create.intro : line;
+  const smallLine = status === "idle" ? copy.create.introDetail : message;
   return (
     <main className="screen create-call">
       {waiting && <BackButton onClick={onBack} className="create-call-back" />}
       <div className="create-call-text">
-        <h1 aria-live="polite" key={text} className={text.length > 28 ? "is-long" : ""}>
+        <h1 aria-live="polite" key={text} className={text.length > 70 ? "is-longest" : text.length > 28 ? "is-long" : ""}>
           {text}
         </h1>
         {smallLine && (
@@ -101,16 +101,16 @@ export function CreateCallScreen({
       {unwritten ? (
         <div className="call-failed btn-row-2">
           <button type="button" className="btn-primary" onClick={onTryAgain}>
-            Try again
+            {copy.buttons.tryAgain}
           </button>
           <button type="button" className="btn-outline" onClick={onGoHome}>
-            Home
+            {copy.buttons.home}
           </button>
         </div>
       ) : (
         <>
           <VoiceBars getLevel={getLevel} active={status === "live"} hidden={beforeTalking} />
-          {status === "writing" ? (
+          {status === "ending" ? (
             <div className="end-wrap end-wrap-empty" />
           ) : (
             <div className="end-wrap">
@@ -118,7 +118,7 @@ export function CreateCallScreen({
                 type="button"
                 className={`end-btn call-toggle ${waiting ? "is-start" : ""}`}
                 onClick={waiting ? onStart : onEnd}
-                aria-label={waiting ? "Start the call" : "End the call"}
+                aria-label={waiting ? copy.call.start : copy.call.end}
               >
                 <PhoneIcon size={30} />
               </button>
@@ -130,7 +130,10 @@ export function CreateCallScreen({
   );
 }
 
-/** What we wrote down: right after the conversation (`review`), or any time later. */
+/**
+ * What we wrote down: right after the conversation (`review`), or any time later. It opens as soon as
+ * the friend has said goodbye. Until the text is ready `character` is null, and grey lines hold its place.
+ */
 export function CharacterTextScreen({
   character,
   review,
@@ -139,43 +142,86 @@ export function CharacterTextScreen({
   onCall,
   onSaveForLater,
 }: {
-  character: CustomCharacter;
+  character: CustomCharacter | null;
   review: boolean;
-  onBack: () => void;
-  onEdit: () => void;
-  onCall: () => void;
-  onSaveForLater: () => void;
+  onBack?: () => void;
+  onEdit?: () => void;
+  onCall?: () => void;
+  onSaveForLater?: () => void;
 }) {
+  const name = character ? spokenName(character.name) : "";
   return (
-    <main className="screen">
+    <main className="screen character" aria-busy={!character}>
       <div className="character-hero">
-        <FaceArtwork faceId={character.faceId} viewBox={HERO} preserveAspectRatio="xMidYMax meet" background={false} />
-        {!review && <BackButton onClick={onBack} className="character-hero-back" />}
-        <button
-          type="button"
-          className="character-pencil"
-          onClick={onEdit}
-          aria-label={`Edit ${spokenName(character.name)}`}
-        >
-          <PencilIcon />
-        </button>
+        {character && (
+          <FaceArtwork faceId={character.faceId} viewBox={HERO} preserveAspectRatio="xMidYMax meet" background={false} />
+        )}
+        {!review && onBack && <BackButton onClick={onBack} className="character-hero-back" />}
+        {character && (
+          <button
+            type="button"
+            className="character-pencil"
+            onClick={onEdit}
+            aria-label={fill(copy.character.edit, { name })}
+          >
+            <PencilIcon />
+          </button>
+        )}
       </div>
-      <div className="character-text">
-        <h1>{character.name}</h1>
-        <p>{character.description}</p>
-      </div>
+      {character ? (
+        <>
+          <h1 className="character-name">{character.name}</h1>
+          <Description key={character.id} text={character.description} label={fill(copy.character.about, { name })} />
+        </>
+      ) : (
+        <div className="character-pending">
+          <p className="sr-only" role="status">
+            {copy.create.writing}
+          </p>
+          <span />
+          <span />
+          <span />
+          <span />
+        </div>
+      )}
       <div className="character-actions">
-        <button type="button" className="btn-primary" onClick={onCall}>
+        <button type="button" className="btn-primary" onClick={onCall} disabled={!character}>
           <PhoneIcon />
-          Call {spokenName(character.name)}
+          {character && fill(copy.character.call, { name })}
         </button>
         {review && (
-          <button type="button" className="text-link" onClick={onSaveForLater}>
-            Save for later
+          <button type="button" className="text-link" onClick={onSaveForLater} disabled={!character}>
+            {copy.character.saveForLater}
           </button>
         )}
       </div>
     </main>
+  );
+}
+
+/** The only part that scrolls. The bottom fades out while there is more to read. */
+function Description({ text, label }: { text: string; label: string }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const update = () => setMore(box.scrollHeight - box.clientHeight - box.scrollTop > 8);
+    update();
+    box.addEventListener("scroll", update, { passive: true });
+    const resized = new ResizeObserver(update);
+    resized.observe(box);
+    return () => {
+      box.removeEventListener("scroll", update);
+      resized.disconnect();
+    };
+  }, [text]);
+  return (
+    <div className={`character-text ${more ? "has-more" : ""}`}>
+      <div ref={ref} tabIndex={0} role="region" aria-label={label}>
+        <p>{text}</p>
+      </div>
+    </div>
   );
 }
 
@@ -233,7 +279,7 @@ export function CharacterEditScreen({
     <main className="screen edit">
       <div className="edit-bar">
         <button type="button" onClick={() => !tryLeave() && onCancel()}>
-          Cancel
+          {copy.buttons.cancel}
         </button>
         <button
           type="button"
@@ -241,15 +287,15 @@ export function CharacterEditScreen({
           disabled={!ready}
           onClick={() => onSave({ name: name.trim(), faceId, description: description.trim() })}
         >
-          Save
+          {copy.buttons.save}
         </button>
       </div>
-      <div className="edit-body">
+      <div className={`edit-body ${typing ? "is-typing" : ""}`}>
         <div className="edit-hero">
           <FaceArtwork faceId={faceId} viewBox={HERO} preserveAspectRatio="xMidYMax meet" background={false} />
         </div>
         <fieldset className="edit-faces">
-          <legend className="sr-only">Avatar</legend>
+          <legend className="sr-only">{copy.character.avatar}</legend>
           {facesFor(character.gender, character.faceId).map((id) => (
             <label key={id} className="ring-radio">
               <input
@@ -265,7 +311,7 @@ export function CharacterEditScreen({
         </fieldset>
         <div className="edit-card">
           <input
-            aria-label="Name"
+            aria-label={copy.character.name}
             type="text"
             autoComplete="off"
             autoCapitalize="words"
@@ -276,7 +322,7 @@ export function CharacterEditScreen({
             onBlur={onBlur}
           />
           <textarea
-            aria-label={`What ${shownName === "them" ? "they are" : `${shownName} is`} like`}
+            aria-label={withName(copy.character.description, copy.character.descriptionNoName, character.name)}
             maxLength={MAX_DESCRIPTION_CHARS}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
@@ -287,25 +333,25 @@ export function CharacterEditScreen({
         {!typing && (
           <div className="edit-delete">
             <button type="button" className="text-link" onClick={() => setSheet("delete")}>
-              Delete {shownName}
+              {fill(copy.character.delete, { name: shownName })}
             </button>
           </div>
         )}
       </div>
       {sheet === "discard" && (
         <Sheet
-          title="Discard your changes?"
-          keepLabel="Keep editing"
-          goLabel="Discard"
+          title={copy.character.discardQuestion}
+          keepLabel={copy.character.keepEditing}
+          goLabel={copy.character.discard}
           onKeep={() => setSheet("none")}
           onGo={onCancel}
         />
       )}
       {sheet === "delete" && (
         <Sheet
-          title={`Delete ${shownName}?`}
-          keepLabel="Cancel"
-          goLabel="Delete"
+          title={fill(copy.character.deleteQuestion, { name: shownName })}
+          keepLabel={copy.buttons.cancel}
+          goLabel={copy.character.deleteConfirm}
           onKeep={() => setSheet("none")}
           onGo={onDelete}
         />

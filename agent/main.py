@@ -16,16 +16,17 @@ from ulid import ULID
 
 from .config import (
     BUILT_IN_IDS,
-    FALLBACK_GREETING,
     CharacterSheet,
     PlayerProfile,
     Settings,
     build_character_system_prompt,
     custom_character_sheet,
+    fixed_line,
     greeting_instructions,
     load_character,
     load_settings,
     pick_greeting,
+    prompt,
 )
 from .creator import run_creator_call
 from .debrief import finalize_debrief, select_moments
@@ -57,7 +58,6 @@ logger = logging.getLogger("callback.main")
 LAST_THOUGHT_WAIT_S = 2.5
 GOODBYE_WAIT_S = 12.0
 GREETING_WAIT_S = 3.0
-WRAP_UP_NUDGE = "This call has gone on for a long time. Start wrapping it up, in a natural way."
 
 
 def _load_env() -> None:
@@ -146,7 +146,7 @@ class CallbackVoiceAgent(Agent):
             return pick_greeting(reply.text)
         except Exception as exc:
             logger.warning("No greeting in time: %s", exc or type(exc).__name__)
-            return FALLBACK_GREETING
+            return fixed_line("greeting_backup")
 
     async def on_enter(self) -> None:
         greeting = self.spawn(self._write_greeting(), "greeting")
@@ -199,9 +199,10 @@ class CallbackVoiceAgent(Agent):
         if self.call.wrap_up_due and not self._nudged:
             # The only thing code ever tells them during a call. It stays in their memory, so once is enough.
             self._nudged = True
-            turn_ctx.add_message(role="system", content=WRAP_UP_NUDGE)
+            nudge = prompt("wrap_up_nudge")
+            turn_ctx.add_message(role="system", content=nudge)
             memory = self.chat_ctx.copy()
-            memory.add_message(role="system", content=WRAP_UP_NUDGE)
+            memory.add_message(role="system", content=nudge)
             await self.update_chat_ctx(memory)
 
     # -- the reply -----------------------------------------------------------
@@ -266,13 +267,7 @@ class CallbackVoiceAgent(Agent):
 
     # -- goodbye -------------------------------------------------------------
 
-    @function_tool(
-        name="end_call",
-        description=(
-            "Hang up. Use it in the same reply as your short goodbye, once the conversation is really over, or if "
-            "they are abusive."
-        ),
-    )
+    @function_tool(name="end_call", description=prompt("hang_up"))
     async def tool_end_call(self, context: RunContext) -> Optional[str]:
         turn = self.replying_to
         try:
@@ -302,7 +297,7 @@ class CallbackVoiceAgent(Agent):
             await self.finish_call("character_ended")
 
         self.spawn(after_goodbye(), "finish-after-goodbye")
-        return "Say one short, natural goodbye now. Nothing else."
+        return prompt("say_goodbye")
 
     # -- after the call ------------------------------------------------------
 
@@ -448,13 +443,7 @@ async def run_rehearsal_call(ctx: JobContext, settings: Settings, meta: Dict[str
         if agent._ending:
             return
         agent.replying_to = None
-        ask = (
-            "The caller has gone quiet for about ten seconds. Say one short, natural check-in, in character and in "
-            "the language they last spoke. Don't use their name. Don't agree to anything."
-            if step == 1
-            else "The caller is still quiet. Say one short, natural sentence: you may have to go soon, and are they "
-            "still there? Don't agree to anything."
-        )
+        ask = prompt("check_in_first" if step == 1 else "check_in_second")
         try:
             await session.generate_reply(instructions=ask, tool_choice="none", allow_interruptions=True)
         except Exception:

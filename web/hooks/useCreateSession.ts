@@ -22,15 +22,19 @@ export type CreateStatus =
   | "idle"
   | "connecting"
   | "live"
-  | "writing" // the talking is over, and the text is being written
+  | "ending" // they tapped End, and we wait a moment in case nothing was said
+  | "writing" // the character's screen is open, and the text is on its way
   | "unwritten" // it couldn't be written; the conversation is kept
   | "failed"; // couldn't start, and the green button is back
 
-const WRAP_LINE = "Okay, here’s what I’ve got.";
+const OPEN_SCREEN_AFTER_MS = 700;
+const LAST_WORD_MS = 400; // the goodbye reaches the speaker a little after the agent has sent it
 const CREATED_BY_RPC_MS = 10_000;
 const POLL_MS = 2_500;
 const WRITE_FOR_MS = 60_000;
 const PICK_UP_TIMEOUT_MS = 35_000;
+
+const isOver = (status: CreateStatus) => status === "ending" || status === "writing";
 
 /** The conversation behind "Someone else?". `onDone(null)` means nothing was said about anyone. */
 export function useCreateSession(options: { onDone: (character: CustomCharacter | null) => void }) {
@@ -128,7 +132,7 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
     const deadline = Date.now() + WRITE_FOR_MS;
     const tick = async () => {
       const saved = await fetchSession(sid);
-      if (run !== runRef.current || statusRef.current !== "writing") {
+      if (run !== runRef.current || !isOver(statusRef.current)) {
         if (run === runRef.current) pollingRef.current = false;
         return;
       }
@@ -145,19 +149,23 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
     void tick();
   }, [later, receive]);
 
-  const startWriting = useCallback(() => {
-    if (statusRef.current !== "live") return;
-    stopVoice();
-    setMessage("");
-    setStatus("writing");
-    // Not at once: if nothing was said, the app is back on Home by then.
-    later(() => {
-      if (statusRef.current === "writing") setLine(WRAP_LINE);
-    }, 700);
-    later(() => {
-      if (statusRef.current === "writing") poll();
-    }, CREATED_BY_RPC_MS);
-  }, [later, poll, setStatus, stopVoice]);
+  /** The talking is over: open the character's screen while the text is being written. */
+  const startWriting = useCallback(
+    (saidGoodbye = false) => {
+      if (statusRef.current !== "live") return;
+      stopVoice();
+      setMessage("");
+      setStatus(saidGoodbye ? "writing" : "ending");
+      // Not at once after End: if nothing was said, the app is back on Home by then.
+      later(() => {
+        if (statusRef.current === "ending") setStatus("writing");
+      }, OPEN_SCREEN_AFTER_MS);
+      later(() => {
+        if (isOver(statusRef.current)) poll();
+      }, CREATED_BY_RPC_MS);
+    },
+    [later, poll, setStatus, stopVoice]
+  );
 
   const start = useCallback(
     async (player: PlayerProfile, usedFaceIds: CustomFaceId[]) => {
@@ -209,14 +217,24 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
             no_sound: (p) => {
               if (!stale() && statusRef.current === "live") setMessage(p.active ? MESSAGES.noSound : "");
             },
+            creator_ended: () => {
+              later(() => {
+                if (!stale()) startWriting(true);
+              }, LAST_WORD_MS);
+            },
             character_created: (p) => {
-              if (stale()) return;
-              if (p.fetch) {
-                startWriting();
-                poll();
-              } else {
-                receive(p);
-              }
+              const take = () => {
+                if (stale()) return;
+                if (p.fetch) {
+                  startWriting(true);
+                  poll();
+                } else {
+                  receive(p);
+                }
+              };
+              // The text can be ready before the goodbye is over, so don't cut off the "Bye!"
+              if (statusRef.current === "live") later(take, LAST_WORD_MS);
+              else take();
             },
           },
           (track) => addMeter(track as RemoteAudioTrack)
@@ -266,7 +284,7 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
 
   /** End. Nothing they said is lost. False if the talk hadn't started, so there is nothing to keep. */
   const end = useCallback((): boolean => {
-    if (statusRef.current === "writing") return true;
+    if (isOver(statusRef.current)) return true;
     if (statusRef.current !== "live") {
       reset();
       return false;
@@ -285,7 +303,6 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
     if (!sessionId) return;
     const run = runRef.current;
     setStatus("writing");
-    setLine(WRAP_LINE);
     try {
       const res = await fetch("/api/character/retry", {
         method: "POST",
@@ -299,7 +316,7 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
     }
   }, [receive, setStatus]);
 
-  useKeepScreenOn(status === "connecting" || status === "live" || status === "writing");
+  useKeepScreenOn(status === "connecting" || status === "live" || isOver(status));
 
   useEffect(() => reset, [reset]);
 

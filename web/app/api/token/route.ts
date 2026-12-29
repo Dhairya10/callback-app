@@ -3,6 +3,7 @@ import { AccessToken, AgentDispatchClient } from "livekit-server-sdk";
 import { ulid } from "ulid";
 import { BUILT_IN_PEOPLE, MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, isCustomFaceId } from "@/lib/characters";
 import { noStore, readJson, text, tooManyRequests } from "@/lib/server";
+import { copy } from "@/lib/copy";
 
 const MAX_SEALED_CHARS = 24_000;
 
@@ -70,7 +71,7 @@ export async function POST(req: NextRequest) {
     await dispatch.createDispatch(roomName, agentName, { metadata: JSON.stringify(metadata) });
   } catch (err) {
     console.error("Could not dispatch the agent:", err instanceof Error ? err.message : err);
-    return noStore({ error: "Could not start the call. Please try again." }, 502);
+    return noStore({ error: copy.callProblems.noAnswer }, 502);
   }
 
   const at = new AccessToken(apiKey, apiSecret, { identity: `player_${sessionId}`, ttl: "30m" });

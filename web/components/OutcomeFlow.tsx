@@ -2,12 +2,9 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import {
-  NO_NAME,
   TRICKS_BY_ID,
   formatTimer,
   outcomeBackground,
-  ownerName,
-  pronoun,
   spokenName,
   type CallResultPayload,
   type DebriefMoment,
@@ -18,6 +15,7 @@ import {
   type Person,
   type TrickId,
 } from "@/lib/characters";
+import { copy, fill, withName } from "@/lib/copy";
 import type { DebriefStatus } from "@/hooks/useCallSession";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { trackEvent } from "@/lib/telemetry";
@@ -32,12 +30,12 @@ const MORPH_MS = 900;
 const HEADER_FACE = { x: 52, y: 64, scale: 64 / 180 };
 
 const MARKS: Record<MomentMark, { color: string; className: string; spoken: string }> = {
-  green: { color: "#7BD88F", className: "mark-green", spoken: "(worked) " },
-  amber: { color: "#F2C46D", className: "mark-amber", spoken: "(missed) " },
-  red: { color: "#F2827C", className: "mark-red", spoken: "(hurt) " },
+  green: { color: "#7BD88F", className: "mark-green", spoken: copy.debrief.worked },
+  amber: { color: "#F2C46D", className: "mark-amber", spoken: copy.debrief.missed },
+  red: { color: "#F2827C", className: "mark-red", spoken: copy.debrief.hurt },
 };
 
-const they = (person: Person) => (person.name === NO_NAME ? "they were" : `${person.name} was`);
+const callEnded = (seconds: number) => fill(copy.result.callEnded, { time: formatTimer(seconds) });
 
 /** Call again is always left, Home always right. The outcome decides which one is solid. */
 function AgainOrHome({
@@ -53,10 +51,10 @@ function AgainOrHome({
   return (
     <div className="btn-row-2">
       <button type="button" className={won ? "btn-outline" : "btn-primary"} onClick={onCallAgain}>
-        Call again
+        {copy.buttons.callAgain}
       </button>
       <button type="button" className={won ? "btn-primary" : "btn-outline"} onClick={onGoHome}>
-        Home
+        {copy.buttons.home}
       </button>
     </div>
   );
@@ -81,7 +79,7 @@ export function ResultScreen({
       className="screen outcome"
       style={{ backgroundColor: result.debriefEligible ? outcomeBackground(result.color) : undefined }}
     >
-      <p className="outcome-timer">Call ended · {formatTimer(result.durationSec)}</p>
+      <p className="outcome-timer">{callEnded(result.durationSec)}</p>
       <div className="outcome-center">
         <RoundFace faceId={person.faceId} size={180} blink />
         <h1 role="status">{result.headline}</h1>
@@ -89,11 +87,13 @@ export function ResultScreen({
       <div className="outcome-actions">
         {result.debriefEligible ? (
           <button type="button" className="btn-primary btn-tight" onClick={onSeeThoughts}>
-            See what {they(person)} thinking
+            {withName(copy.result.seeThoughts, copy.result.seeThoughtsNoName, person.name)}
           </button>
         ) : (
           <>
-            <p className="outcome-short">Say a little more next time to see what {they(person)} thinking.</p>
+            <p className="outcome-short">
+              {withName(copy.result.tooShort, copy.result.tooShortNoName, person.name)}
+            </p>
             <AgainOrHome color={result.color} onCallAgain={onCallAgain} onGoHome={onGoHome} />
           </>
         )}
@@ -187,7 +187,7 @@ export function WaitReactScreen({
   const flying = flight !== null;
   return (
     <main className="screen outcome" style={{ backgroundColor: outcomeBackground(result.color) }}>
-      <p className={`outcome-timer fades ${flying ? "is-gone" : ""}`}>Call ended · {formatTimer(result.durationSec)}</p>
+      <p className={`outcome-timer fades ${flying ? "is-gone" : ""}`}>{callEnded(result.durationSec)}</p>
       <div className="outcome-center">
         <div ref={faceRef} className="wait-face" style={{ transform: flight ?? undefined }}>
           <svg
@@ -214,7 +214,7 @@ export function WaitReactScreen({
           <RoundFace faceId={person.faceId} face={face} size={180} blink />
         </div>
         <p className={`wait-text fades ${flying ? "is-gone" : ""}`} role="status">
-          {ownerName(person.name)} thoughts are coming up…
+          {withName(copy.result.thoughtsComing, copy.result.thoughtsComingNoName, person.name)}
         </p>
       </div>
       <div className="outcome-actions" style={{ height: 80 }} />
@@ -243,11 +243,11 @@ export function WaitFailedScreen({
 }) {
   return (
     <main className="screen outcome" style={{ backgroundColor: outcomeBackground(result.color) }}>
-      <p className="outcome-timer">Call ended · {formatTimer(result.durationSec)}</p>
+      <p className="outcome-timer">{callEnded(result.durationSec)}</p>
       <div className="outcome-center">
         <RoundFace faceId={person.faceId} face="unmoved" size={180} blink />
         <p className="wait-text" role="status">
-          We couldn’t read {person.name === NO_NAME ? "their" : `${person.name}’s`} mind this time.
+          {withName(copy.result.thoughtsFailed, copy.result.thoughtsFailedNoName, person.name)}
         </p>
       </div>
       <div className="outcome-actions">
@@ -263,7 +263,7 @@ function DebriefHeader({ person, color, hideFace = false }: { person: Person; co
       <span style={{ visibility: hideFace ? "hidden" : undefined, flex: "none" }}>
         <RoundFace faceId={person.faceId} size={64} />
       </span>
-      <h1>What {they(person)} thinking</h1>
+      <h1>{withName(copy.debrief.title, copy.debrief.titleNoName, person.name)}</h1>
     </header>
   );
 }
@@ -276,7 +276,7 @@ function Moments({ person, moments }: { person: Person; moments: DebriefMoment[]
         return (
           <article key={moment.turn_index} className="moment">
             <p className="moment-quote">
-              <span className="sr-only">{mark.spoken}</span>
+              <span className="sr-only">{mark.spoken} </span>
               <span className={mark.className}>“{moment.player_quote}”</span>
             </p>
             <div className="thoughts">
@@ -300,18 +300,6 @@ function Moments({ person, moments }: { person: Person; moments: DebriefMoment[]
   );
 }
 
-function Callout({ kicker, title, onClick }: { kicker: string; title: string; onClick: () => void }) {
-  return (
-    <button type="button" className="callout" onClick={onClick}>
-      <span>
-        <span className="callout-kicker">{kicker}</span>
-        <span className="callout-title">{title}</span>
-      </span>
-      <RightChevronIcon color="#A6A6A2" />
-    </button>
-  );
-}
-
 export function DebriefScreen({
   person,
   sessionId,
@@ -319,7 +307,7 @@ export function DebriefScreen({
   debrief,
   initialScrollY,
   onOpenTrick,
-  onOpenDetails,
+  onEditCharacter,
   onCallAgain,
   onGoHome,
 }: {
@@ -329,7 +317,7 @@ export function DebriefScreen({
   debrief: DebriefPayload;
   initialScrollY: number;
   onOpenTrick: (trickId: TrickId, scrollY: number) => void;
-  onOpenDetails: () => void;
+  onEditCharacter: () => void;
   onCallAgain: () => void;
   onGoHome: () => void;
 }) {
@@ -349,19 +337,16 @@ export function DebriefScreen({
       <DebriefHeader person={person} color={result.color} />
       <Moments person={person} moments={debrief.moments} />
       <div className="debrief-gap" />
-      <div className="callouts">
-        {trick && (
-          <Callout kicker="Next time, try" title={trick.title} onClick={() => onOpenTrick(trick.id, window.scrollY)} />
-        )}
-        {person.custom && (
-          <Callout
-            kicker={`Not quite like ${spokenName(person.name)}?`}
-            title={`Add more about ${pronoun(person.custom.gender)}`}
-            onClick={onOpenDetails}
-          />
-        )}
-      </div>
-      <div className="debrief-footer">
+      {trick && (
+        <button type="button" className="callout" onClick={() => onOpenTrick(trick.id, window.scrollY)}>
+          <span>
+            <span className="callout-kicker">{copy.debrief.nextTime}</span>
+            <span className="callout-title">{trick.title}</span>
+          </span>
+          <RightChevronIcon color="#A6A6A2" />
+        </button>
+      )}
+      <div className={`debrief-footer ${person.custom ? "has-link" : ""}`}>
         <AgainOrHome
           color={result.color}
           onCallAgain={() => {
@@ -375,6 +360,13 @@ export function DebriefScreen({
           onGoHome={onGoHome}
         />
       </div>
+      {person.custom && (
+        <div className="debrief-link">
+          <button type="button" className="text-link" onClick={onEditCharacter}>
+            {fill(copy.debrief.notQuiteLike, { name: spokenName(person.name) })}
+          </button>
+        </div>
+      )}
     </main>
   );
 }

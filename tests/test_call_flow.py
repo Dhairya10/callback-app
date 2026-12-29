@@ -11,7 +11,7 @@ from livekit.agents.llm import ChatContext
 from rich.console import Console
 
 from agent import main as agent_main
-from agent.config import PlayerProfile, build_character_system_prompt, load_life_facts, load_settings
+from agent.config import PlayerProfile, build_character_system_prompt, load_settings, prompt
 from agent.guard import clean_roman_text, fallback_romanize, has_devanagari
 from agent.rtc_utils import build_turn_taking, hold_first_sentence, log_mic, mostly_hindi
 from agent.session import ReplySegment
@@ -237,9 +237,9 @@ async def test_nothing_is_whispered_to_them_except_one_nudge(rig):
     assert await player_says("Hi, how are you?") == []
     assert await player_says("I want 20%") == []
     rig.call.wrap_up_due = True
-    assert await player_says("One more thing") == [agent_main.WRAP_UP_NUDGE]
+    assert await player_says("One more thing") == [prompt("wrap_up_nudge")]
     assert await player_says("And another") == []
-    assert memory == [[agent_main.WRAP_UP_NUDGE]]
+    assert memory == [[prompt("wrap_up_nudge")]]
     await drain(rig.agent)
 
 
@@ -329,12 +329,6 @@ def test_they_answer_in_the_language_being_spoken_now():
     text = build_character_system_prompt(make_call("rajesh").sheet, PlayerProfile("Dhairya", "man"))
     assert "stay there" not in text
     assert "When they come back to English, come back too" in text
-
-
-def test_life_facts_come_from_their_own_file():
-    facts = load_life_facts()
-    assert set(facts) == {"meera", "papa", "rajesh"}
-    assert make_call("rajesh").sheet.life_facts == facts["rajesh"]
 
 
 def test_english_letters_only():

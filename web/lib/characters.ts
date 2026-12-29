@@ -1,4 +1,6 @@
-/** The people you can call, the tricks, and the shapes shared across the app. */
+/** The people you can call, the tricks, and the shapes shared across the app. The words are in copy.json. */
+
+import { copy, fill } from "./copy";
 
 export type FaceExpression = "listening" | "unmoved" | "hurt" | "surprised" | "won_over" | "pleased";
 export type BuiltInId = "meera" | "papa" | "rajesh";
@@ -84,54 +86,34 @@ export interface DebriefPayload {
   nextTimeTrick: TrickId | null;
 }
 
-export const NO_NAME = "No name yet";
+export const NO_NAME = copy.people.noName;
 export const MAX_NAME_CHARS = 20;
 export const MAX_DESCRIPTION_CHARS = 1000;
 export const CUSTOM_COLOR = "#35525A";
 
 export const CUSTOM_CHARACTERS_ENABLED = process.env.NEXT_PUBLIC_ENABLE_CUSTOM_CHARACTERS !== "0";
 
-export const BUILT_IN_PEOPLE: Person[] = [
-  {
-    id: "meera",
-    name: "Meera",
-    title: "Meera (HR)",
-    homeLine: "Always nice, never says yes",
-    callLabel: "Call Meera, your HR. Always nice, never says yes",
-    faceId: "meera",
-    color: "#3B4A5E",
-    custom: null,
-  },
-  {
-    id: "papa",
-    name: "Papa",
-    title: "Papa",
-    homeLine: "Always worried, never admits it",
-    callLabel: "Call Papa. Always worried, never admits it",
-    faceId: "papa",
-    color: "#51435A",
-    custom: null,
-  },
-  {
-    id: "rajesh",
-    name: "Rajesh",
-    title: "Rajesh (Boss)",
-    homeLine: "Everything is urgent",
-    callLabel: "Call Rajesh, your boss. Everything is urgent",
-    faceId: "rajesh",
-    color: "#564E49",
-    custom: null,
-  },
-];
+function callLabel(name: string, role: string, line: string): string {
+  return fill(role ? copy.people.callLabel : copy.people.callLabelNoRole, { name, role, line });
+}
 
-export const CUSTOM_FACE_LABELS: Record<CustomFaceId, string> = {
-  woman_young: "Young woman",
-  woman_middle: "Middle-aged woman",
-  woman_older: "Older woman",
-  man_young: "Young man",
-  man_middle: "Middle-aged man",
-  man_older: "Older man",
-};
+const BUILT_IN_COLORS: Record<BuiltInId, string> = { meera: "#3B4A5E", papa: "#51435A", rajesh: "#564E49" };
+
+export const BUILT_IN_PEOPLE: Person[] = (["meera", "papa", "rajesh"] as const).map((id) => {
+  const { name, title, line, role } = copy.people[id];
+  return {
+    id,
+    name,
+    title,
+    homeLine: line,
+    callLabel: callLabel(name, role, line),
+    faceId: id,
+    color: BUILT_IN_COLORS[id],
+    custom: null,
+  };
+});
+
+export const CUSTOM_FACE_LABELS: Record<CustomFaceId, string> = copy.avatars;
 
 export function isCustomFaceId(value: unknown): value is CustomFaceId {
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(CUSTOM_FACE_LABELS, value);
@@ -153,7 +135,7 @@ export function customToPerson(c: CustomCharacter): Person {
     name: c.name,
     title: showRole ? `${c.name} (${role})` : c.name,
     homeLine: c.homeLine,
-    callLabel: `Call ${spokenName(c.name)}${showRole ? `, your ${role.toLowerCase()}` : ""}. ${c.homeLine}`,
+    callLabel: callLabel(spokenName(c.name), showRole ? role.toLowerCase() : "", c.homeLine),
     faceId: c.faceId,
     color: CUSTOM_COLOR,
     custom: c,
@@ -165,53 +147,21 @@ export function spokenName(name: string): string {
   return name === NO_NAME ? "them" : name;
 }
 
-/** "Meera’s", or "Their" when there is no name. */
-export function ownerName(name: string): string {
-  return name === NO_NAME ? "Their" : `${name}’s`;
-}
+const TRICK_FILES: Record<TrickId, string> = {
+  label: "1-label",
+  ask_how_what: "2-ask-how-or-what",
+  exact_numbers: "3-use-exact-numbers",
+  hold_silence: "4-hold-the-silence",
+};
 
-export function pronoun(gender: CustomCharacter["gender"]): string {
-  return gender === "woman" ? "her" : gender === "man" ? "him" : "them";
-}
-
-export const TRICKS: TrickCardData[] = [
-  {
-    id: "label",
-    title: "Label",
-    description: "Name the feeling you hear. “It sounds like…”",
-    videoSrc: "/videos/1-label.mp4",
-    posterSrc: "/videos/1-label.jpg",
-    videoAriaLabel:
-      "On the phone, Mummy says you must have been very busy. You say: It sounds like you missed me. She softens.",
-  },
-  {
-    id: "ask_how_what",
-    title: "Ask how or what",
-    description: "Turn their demand into a “how” or “what” question.",
-    videoSrc: "/videos/2-ask-how-or-what.mp4",
-    posterSrc: "/videos/2-ask-how-or-what.jpg",
-    videoAriaLabel:
-      "A client wants the website by Wednesday. You ask: How do we test the payments by then? The deadline moves to Friday.",
-  },
-  {
-    id: "exact_numbers",
-    title: "Use exact numbers",
-    description: "Go line by line. A round figure is a guess, so ask what’s in it.",
-    videoSrc: "/videos/3-use-exact-numbers.mp4",
-    posterSrc: "/videos/3-use-exact-numbers.jpg",
-    videoAriaLabel:
-      "A scooter is for sale at 60,000. You add up the tyres and the service and say 53,300. The price drops to 54,000.",
-  },
-  {
-    id: "hold_silence",
-    title: "Hold the silence",
-    description: "After they make an offer, say nothing. Let them fill the gap.",
-    videoSrc: "/videos/4-hold-the-silence.mp4",
-    posterSrc: "/videos/4-hold-the-silence.jpg",
-    videoAriaLabel:
-      "A shopkeeper offers a sofa for 18,000. You stay silent for three seconds. He drops the price to 16,500.",
-  },
-];
+export const TRICKS: TrickCardData[] = (Object.keys(TRICK_FILES) as TrickId[]).map((id) => ({
+  id,
+  title: copy.tricks[id].title,
+  description: copy.tricks[id].description,
+  videoSrc: `/videos/${TRICK_FILES[id]}.mp4`,
+  posterSrc: `/videos/${TRICK_FILES[id]}.jpg`,
+  videoAriaLabel: copy.tricks[id].video,
+}));
 
 export const TRICKS_BY_ID: Record<TrickId, TrickCardData> = TRICKS.reduce(
   (acc, t) => {

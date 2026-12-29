@@ -1,11 +1,12 @@
 import React from "react";
+import { copy } from "@/lib/copy";
 import { RoundFace } from "./CharacterAvatar";
 import { PhoneIcon } from "./Icons";
 
 export function WelcomeScreen({ onStart }: { onStart: () => void }) {
   return (
     <main className="welcome">
-      <div className="welcome-wordmark">Callback</div>
+      <div className="welcome-wordmark">{copy.app.name}</div>
       <div className="welcome-stage" aria-hidden="true">
         <div className="welcome-collage">
           <RoundFace faceId="meera" size={124} className="welcome-meera" />
@@ -17,10 +18,10 @@ export function WelcomeScreen({ onStart }: { onStart: () => void }) {
         </div>
       </div>
       <div className="welcome-copy">
-        <h1>Practise the calls you keep putting off.</h1>
-        <p>The best way to get good at hard conversations is to have them.</p>
+        <h1>{copy.welcome.title}</h1>
+        <p>{copy.welcome.detail}</p>
         <button type="button" className="btn-primary" onClick={onStart}>
-          Start
+          {copy.welcome.start}
         </button>
       </div>
     </main>

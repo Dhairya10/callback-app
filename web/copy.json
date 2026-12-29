@@ -1,0 +1,177 @@
+{
+  "app": {
+    "name": "Callback",
+    "description": "Practise the calls you keep putting off."
+  },
+
+  "buttons": {
+    "back": "Back",
+    "cancel": "Cancel",
+    "save": "Save",
+    "home": "Home",
+    "callAgain": "Call again",
+    "tryAgain": "Try again"
+  },
+
+  "welcome": {
+    "title": "Practise the calls you keep putting off.",
+    "detail": "The best way to get good at hard conversations is to have them.",
+    "start": "Start"
+  },
+
+  "profile": {
+    "askName": "What’s your name?",
+    "namePlaceholder": "First name",
+    "continue": "Continue",
+    "hello": "Hi {name}.",
+    "pickAvatar": "Pick your avatar.",
+    "skip": "Skip",
+    "yourName": "Your name",
+    "yourAvatar": "Your avatar",
+    "woman": "A woman",
+    "man": "A man",
+    "noPicture": "No picture"
+  },
+
+  "home": {
+    "title": "Who do you want to call?",
+    "someoneElse": "Someone else?",
+    "someoneElseDetail": "Create your own character",
+    "tricksBar": "4 tricks to try before you call",
+    "openProfile": "You, {name}. Change your name or gender"
+  },
+
+  "people": {
+    "meera": {
+      "name": "Meera",
+      "title": "Meera (HR)",
+      "line": "Always nice, never says yes",
+      "role": "HR"
+    },
+    "papa": {
+      "name": "Papa",
+      "title": "Papa",
+      "line": "Always worried, never admits it",
+      "role": ""
+    },
+    "rajesh": {
+      "name": "Rajesh",
+      "title": "Rajesh (Boss)",
+      "line": "Everything is urgent",
+      "role": "boss"
+    },
+    "noName": "No name yet",
+    "callLabel": "Call {name}, your {role}. {line}",
+    "callLabelNoRole": "Call {name}. {line}"
+  },
+
+  "avatars": {
+    "woman_young": "Young woman",
+    "woman_middle": "Middle-aged woman",
+    "woman_older": "Older woman",
+    "man_young": "Young man",
+    "man_middle": "Middle-aged man",
+    "man_older": "Older man"
+  },
+
+  "call": {
+    "countdown": "Calling {name} in",
+    "calling": "Calling…",
+    "time": "Time on the call",
+    "start": "Start the call",
+    "end": "End the call",
+    "endQuestion": "End the call?",
+    "keepTalking": "Keep talking",
+    "endConfirm": "End",
+    "backOnline": "You’re back. {name} is waiting.",
+    "backOnlineNoName": "You’re back. They’re waiting."
+  },
+
+  "callProblems": {
+    "allowMic": "Allow your mic to talk",
+    "micBlocked": "Your mic is blocked. Allow it in your browser, then call again.",
+    "micMissing": "We can’t find a mic. Plug one in, or try your phone.",
+    "noSound": "We can’t hear you. Check your mic.",
+    "lost": "Connection lost. Hold on…",
+    "gaveUp": "We couldn’t reconnect. This call is over.",
+    "offline": "Could not connect. Check your internet and try again.",
+    "noAnswer": "Could not start the call. Please try again.",
+    "tooManyCalls": "You’ve made quite a few calls this hour. Take a short break and try again soon."
+  },
+
+  "create": {
+    "intro": "Tell us about them on a quick call.",
+    "introDetail": "A few easy questions. It takes about a minute.",
+    "writing": "Writing down what you told us",
+    "failed": "We couldn’t create them this time."
+  },
+
+  "character": {
+    "call": "Call {name}",
+    "saveForLater": "Save for later",
+    "edit": "Edit {name}",
+    "about": "About {name}",
+    "avatar": "Avatar",
+    "name": "Name",
+    "description": "What {name} is like",
+    "descriptionNoName": "What they are like",
+    "delete": "Delete {name}",
+    "deleteQuestion": "Delete {name}?",
+    "deleteConfirm": "Delete",
+    "discardQuestion": "Discard your changes?",
+    "keepEditing": "Keep editing",
+    "discard": "Discard"
+  },
+
+  "result": {
+    "callEnded": "Call ended · {time}",
+    "seeThoughts": "See what {name} was thinking",
+    "seeThoughtsNoName": "See what they were thinking",
+    "tooShort": "Say a little more next time to see what {name} was thinking.",
+    "tooShortNoName": "Say a little more next time to see what they were thinking.",
+    "thoughtsComing": "{name}’s thoughts are coming up…",
+    "thoughtsComingNoName": "Their thoughts are coming up…",
+    "thoughtsFailed": "We couldn’t read {name}’s mind this time.",
+    "thoughtsFailedNoName": "We couldn’t read their mind this time.",
+    "noHeadline": "They were just getting started."
+  },
+
+  "debrief": {
+    "title": "What {name} was thinking",
+    "titleNoName": "What they were thinking",
+    "nextTime": "Next time, try",
+    "notQuiteLike": "Not quite like {name}?",
+    "worked": "(worked)",
+    "missed": "(missed)",
+    "hurt": "(hurt)"
+  },
+
+  "tricks": {
+    "title": "Tricks",
+    "done": "Got it",
+    "backToDebrief": "Back to your debrief",
+    "previous": "Previous trick",
+    "next": "Next trick",
+    "position": "Trick {number} of {total}",
+    "label": {
+      "title": "Label",
+      "description": "Name the feeling you hear. “It sounds like…”",
+      "video": "On the phone, Mummy says you must have been very busy. You say: It sounds like you missed me. She softens."
+    },
+    "ask_how_what": {
+      "title": "Ask how or what",
+      "description": "Turn their demand into a “how” or “what” question.",
+      "video": "A client wants the website by Wednesday. You ask: How do we test the payments by then? The deadline moves to Friday."
+    },
+    "exact_numbers": {
+      "title": "Use exact numbers",
+      "description": "Go line by line. A round figure is a guess, so ask what’s in it.",
+      "video": "A scooter is for sale at 60,000. You add up the tyres and the service and say 53,300. The price drops to 54,000."
+    },
+    "hold_silence": {
+      "title": "Hold the silence",
+      "description": "After they make an offer, say nothing. Let them fill the gap.",
+      "video": "A shopkeeper offers a sofa for 18,000. You stay silent for three seconds. He drops the price to 16,500."
+    }
+  }
+}

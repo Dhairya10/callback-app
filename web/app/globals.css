@@ -663,7 +663,7 @@ textarea:focus-visible {
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: none;
-  padding: 0 20px 16px;
+  padding: 0 20px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -672,62 +672,91 @@ textarea:focus-visible {
 .person {
   position: relative;
   flex: 1;
-  min-height: 172px;
+  min-height: 120px;
   display: flex;
 }
 
 .home-list-saved .person {
   flex: none;
-  height: 180px;
+  height: 150px;
 }
 
 .person-panel {
   flex: 1;
+  min-width: 0;
   position: relative;
   overflow: hidden;
   display: flex;
+  align-items: center;
 }
 
 .person-portrait {
   position: absolute;
-  right: 0;
+  left: -12px;
   bottom: 0;
-  height: 100%;
+  height: min(100%, 146px);
   aspect-ratio: 1;
 }
 
 .person-text {
   position: relative;
-  width: 190px;
-  padding: 16px 0 16px 18px;
+  flex: 1;
+  min-width: 0;
+  padding: 0 66px 0 130px;
   display: flex;
   flex-direction: column;
 }
 
 .person-title {
-  height: 36px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--serif);
-  font-size: 32px;
-  line-height: 36px;
+  font-size: 29px;
+  line-height: 34px;
   letter-spacing: -0.015em;
   white-space: nowrap;
 }
 
+/* A long name goes onto a second line instead of being cut off */
 .person-title-long {
-  font-size: 26px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 22px;
+  line-height: 26px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .person-line {
-  padding-top: 6px;
-  font-size: 17px;
-  line-height: 23px;
+  max-width: 148px;
+  padding-top: 4px;
+  font-size: 16px;
+  line-height: 22px;
   text-wrap: balance;
 }
 
+/* Narrow phones: "Rajesh (Boss)" still has to fit */
+@media (max-width: 385px) {
+  .person-text {
+    padding: 0 62px 0 116px;
+  }
+
+  .person-title {
+    font-size: 25px;
+  }
+
+  .person-title-long {
+    font-size: 20px;
+  }
+}
+
 .person-call {
+  position: absolute;
+  right: 14px;
+  top: calc(50% - 22px);
   width: 44px;
   height: 44px;
-  margin-top: auto;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -739,7 +768,7 @@ textarea:focus-visible {
 .person-dots {
   position: absolute;
   top: 0;
-  right: 0;
+  right: 12px;
   width: 48px;
   height: 48px;
   display: flex;
@@ -747,16 +776,13 @@ textarea:focus-visible {
   justify-content: center;
 }
 
-.person-dots span {
-  width: 32px;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(10, 10, 10, 0.55);
+.someone-wrap {
+  padding: 10px 20px 14px;
+  flex: none;
 }
 
 .someone-row {
+  width: 100%;
   height: 64px;
   padding: 0 18px 0 10px;
   flex: none;
@@ -1017,7 +1043,12 @@ textarea:focus-visible {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 112px 24px 0;
+  scrollbar-width: none;
+  padding: 56px 24px 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  text-align: center;
 }
 
 .create-call-text h1 {
@@ -1031,16 +1062,14 @@ textarea:focus-visible {
   font-size: 52px;
 }
 
+.create-call-text h1.is-longest {
+  font-size: 40px;
+}
+
 @keyframes ask {
   from {
     opacity: 0;
     transform: translateY(8px);
-  }
-}
-
-@media (max-height: 620px) {
-  .create-call-text {
-    padding-top: 80px;
   }
 }
 
@@ -1070,7 +1099,7 @@ textarea:focus-visible {
 
 .character-hero {
   position: relative;
-  height: 236px;
+  height: min(28%, 236px);
   flex: none;
   overflow: hidden;
   background: var(--custom);
@@ -1103,36 +1132,89 @@ textarea:focus-visible {
   background: rgba(10, 10, 10, 0.7);
 }
 
-.character-text {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-width: none;
-  padding: 20px 24px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.character-text h1 {
+.character-name {
+  padding: 18px 24px 10px;
+  flex: none;
   font-size: 52px;
   line-height: 1.04;
   text-wrap: balance;
   overflow-wrap: anywhere;
 }
 
+.character-text {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.character-text > div {
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 0 24px 24px;
+}
+
+.character-text::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 56px;
+  background: linear-gradient(transparent, var(--bg-canvas));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+
+.character-text.has-more::after {
+  opacity: 1;
+}
+
 .character-text p {
   font-family: var(--serif);
-  font-size: 24px;
-  line-height: 34px;
+  font-size: 22px;
+  line-height: 31px;
   letter-spacing: -0.01em;
   text-wrap: pretty;
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
 
+/* Grey lines where the name and the text will be */
+.character-pending {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 24px 24px 0;
+}
+
+.character-pending span {
+  display: block;
+  width: 100%;
+  height: 16px;
+  margin-top: 15px;
+  background: var(--bg-create);
+  animation: pending 1.4s ease-in-out infinite alternate;
+}
+
+.character-pending span:first-of-type {
+  width: 45%;
+  height: 40px;
+  margin: 0 0 27px;
+}
+
+.character-pending span:last-of-type {
+  width: 60%;
+}
+
+@keyframes pending {
+  to {
+    opacity: 0.45;
+  }
+}
+
 .character-actions {
-  padding: 0 24px 16px;
+  padding: 12px 24px 16px;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -1170,14 +1252,21 @@ textarea:focus-visible {
 }
 
 .edit-hero {
-  height: 212px;
-  flex: none;
+  flex: 0 1 212px;
+  min-height: 120px;
+  overflow: hidden;
   background: var(--custom);
 }
 
 .edit-hero svg {
   width: 100%;
   height: 100%;
+}
+
+/* The keyboard is open: the picture makes room for the text */
+.edit-body.is-typing .edit-hero {
+  flex-shrink: 100;
+  min-height: 0;
 }
 
 .edit-faces {
@@ -1188,9 +1277,10 @@ textarea:focus-visible {
 }
 
 .edit-card {
-  margin: 0 20px;
+  margin: 0 20px 8px;
   padding: 18px 18px 14px;
-  flex: none;
+  flex: 1 1 300px;
+  min-height: 150px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1198,6 +1288,7 @@ textarea:focus-visible {
 }
 
 .edit-card input {
+  flex: none;
   height: 46px;
   font-size: 40px;
   line-height: 1.1;
@@ -1205,16 +1296,17 @@ textarea:focus-visible {
 }
 
 .edit-card textarea {
-  height: 272px;
+  flex: 1;
+  min-height: 0;
   resize: none;
-  font-size: 24px;
-  line-height: 34px;
+  font-size: 22px;
+  line-height: 31px;
   letter-spacing: -0.01em;
 }
 
 .edit-delete {
-  margin-top: auto;
-  padding-bottom: 20px;
+  padding-bottom: 12px;
+  flex: none;
   display: flex;
   justify-content: center;
 }
@@ -1402,44 +1494,27 @@ textarea:focus-visible {
   gap: 12px;
   font-family: var(--serif);
   font-style: italic;
+  font-size: 20px;
+  line-height: 28px;
+  color: var(--text-secondary);
   text-wrap: pretty;
 }
 
-.thought-1 {
-  font-size: 18px;
-  line-height: 25px;
-  color: var(--text-muted);
-}
-
 .thought-1 p {
-  padding-top: 5px;
+  padding-top: 4px;
 }
 
 .thought-2 {
   padding-left: 18px;
-  font-size: 21px;
-  line-height: 28px;
-  color: #d2d2ce;
 }
 
 .thought-3 {
   padding-left: 46px;
-  font-size: 26px;
-  line-height: 33px;
 }
 
 .debrief-gap {
   flex: 1;
   min-height: 32px;
-}
-
-.callouts {
-  flex: none;
-  border-top: 1px solid var(--border-callout);
-}
-
-.callouts:empty {
-  border: 0;
 }
 
 .callout {
@@ -1448,8 +1523,10 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   gap: 14px;
+  flex: none;
   background: var(--bg-callout);
-  border-bottom: 1px solid var(--border-callout);
+  border: solid var(--border-callout);
+  border-width: 1px 0;
 }
 
 .callout > span {
@@ -1475,6 +1552,17 @@ textarea:focus-visible {
 .debrief-footer {
   padding: 20px 20px 24px;
   flex: none;
+}
+
+.debrief-footer.has-link {
+  padding-bottom: 8px;
+}
+
+.debrief-link {
+  margin-bottom: 12px;
+  flex: none;
+  display: flex;
+  justify-content: center;
 }
 
 /* Tricks */

@@ -10,6 +10,7 @@ import {
   type Person,
   type PlayerProfile,
 } from "@/lib/characters";
+import { copy, fill } from "@/lib/copy";
 import { FaceArtwork, PORTRAIT, PlayerAvatar, SomeoneElseBadge } from "./CharacterAvatar";
 import { DotsIcon, PhoneIcon, PlusIcon, RightChevronIcon } from "./Icons";
 
@@ -34,28 +35,32 @@ export function HomeScreen({
   return (
     <main className="screen home">
       <header className="home-header">
-        <span className="home-wordmark">Callback</span>
+        <span className="home-wordmark">{copy.app.name}</span>
         <button
           type="button"
           className="home-avatar"
           onClick={onOpenProfile}
-          aria-label={`You, ${profile.name}. Change your name or gender`}
+          aria-label={fill(copy.home.openProfile, { name: profile.name })}
         >
           <PlayerAvatar profile={profile} size={44} />
         </button>
       </header>
-      <h1 className="home-title">Who do you want to call?</h1>
+      <h1 className="home-title">{copy.home.title}</h1>
 
       <div className={`home-list ${saved.length ? "home-list-saved" : ""}`}>
         {[...saved, ...BUILT_IN_PEOPLE].map((person) => (
           <PersonPanel key={person.id} person={person} onCall={onCall} onOpenDetails={onOpenDetails} />
         ))}
+      </div>
+
+      {/* Stays put while the people scroll. */}
+      <div className="someone-wrap">
         {CUSTOM_CHARACTERS_ENABLED && (
           <button type="button" className="someone-row" onClick={onCreate}>
             <SomeoneElseBadge />
             <span className="someone-text">
-              <span className="someone-title">Someone else?</span>
-              <span className="someone-sub">Create your own character</span>
+              <span className="someone-title">{copy.home.someoneElse}</span>
+              <span className="someone-sub">{copy.home.someoneElseDetail}</span>
             </span>
             <PlusIcon />
           </button>
@@ -63,7 +68,7 @@ export function HomeScreen({
       </div>
 
       <button type="button" className="tricks-bar" onClick={onOpenTricks}>
-        4 tricks to try before you call
+        {copy.home.tricksBar}
         <RightChevronIcon />
       </button>
     </main>
@@ -91,16 +96,16 @@ function PersonPanel({
         <span className="person-text">
           <span className={`person-title ${person.title.length > 13 ? "person-title-long" : ""}`}>{person.title}</span>
           <span className="person-line">{person.homeLine}</span>
-          <span className="person-call">
-            <PhoneIcon />
-          </span>
+        </span>
+        <span className="person-call">
+          <PhoneIcon />
         </span>
       </button>
       {person.custom && (
         <button
           type="button"
           className="person-dots"
-          aria-label={`Edit ${spokenName(person.name)}`}
+          aria-label={fill(copy.character.edit, { name: spokenName(person.name) })}
           onClick={() => onOpenDetails(person.id)}
         >
           <span>

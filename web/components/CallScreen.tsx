@@ -2,6 +2,7 @@
 
 import React from "react";
 import { formatTimer, type FaceExpression, type Person } from "@/lib/characters";
+import { copy, fill } from "@/lib/copy";
 import type { CallStatus } from "@/hooks/useCallSession";
 import { RoundFace } from "./CharacterAvatar";
 import { PhoneIcon } from "./Icons";
@@ -10,7 +11,7 @@ import { Sheet } from "./Sheet";
 export function EndButton({ onClick }: { onClick: () => void }) {
   return (
     <div className="end-wrap">
-      <button type="button" className="end-btn" onClick={onClick} aria-label="End the call">
+      <button type="button" className="end-btn" onClick={onClick} aria-label={copy.call.end}>
         <PhoneIcon size={30} rotated />
       </button>
     </div>
@@ -48,7 +49,7 @@ export function CallScreen({
     return (
       <main className="screen outcome" style={{ backgroundColor: "#0A0A0A" }}>
         <p className="outcome-timer" role="status">
-          Call ended · {formatTimer(elapsedSec)}
+          {fill(copy.result.callEnded, { time: formatTimer(elapsedSec) })}
         </p>
         <div className="outcome-center">
           <RoundFace faceId={person.faceId} face={face} size={180} blink />
@@ -65,12 +66,12 @@ export function CallScreen({
       <div className="call-top">
         <h1>{person.name}</h1>
         {status === "live" && !message ? (
-          <span className="call-status" role="timer" aria-label="Time on the call">
+          <span className="call-status" role="timer" aria-label={copy.call.time}>
             {formatTimer(elapsedSec)}
           </span>
         ) : (
           <span className="call-status" role="status">
-            {message || "Calling…"}
+            {message || copy.call.calling}
           </span>
         )}
       </div>
@@ -83,10 +84,10 @@ export function CallScreen({
       {failed ? (
         <div className="call-failed btn-row-2">
           <button type="button" className="btn-primary" onClick={onCallAgain}>
-            Call again
+            {copy.buttons.callAgain}
           </button>
           <button type="button" className="btn-outline" onClick={onGoHome}>
-            Home
+            {copy.buttons.home}
           </button>
         </div>
       ) : (
@@ -94,9 +95,9 @@ export function CallScreen({
       )}
       {asking && status === "live" && (
         <Sheet
-          title="End the call?"
-          keepLabel="Keep talking"
-          goLabel="End"
+          title={copy.call.endQuestion}
+          keepLabel={copy.call.keepTalking}
+          goLabel={copy.call.endConfirm}
           onKeep={onKeepTalking}
           onGo={onConfirmEnd}
         />

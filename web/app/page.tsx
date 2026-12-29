@@ -24,12 +24,16 @@ import { TricksScreen } from "@/components/TricksScreen";
 import { WelcomeScreen } from "@/components/WelcomeScreen";
 
 const EMPTY_PROFILE: PlayerProfile = { name: "", gender: "none" };
+const DEFAULT_REPLAY_DELAY_MS = 2000;
 
 export default function CallbackApp() {
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
   const [typedName, setTypedName] = useState("");
   const [askingEnd, setAskingEnd] = useState(false);
   const [debriefScrollY, setDebriefScrollY] = useState(0);
+  const [replayDelayMs, setReplayDelayMs] = useState(DEFAULT_REPLAY_DELAY_MS);
+  // The last call's person as they were then: editing Neha must not rewrite the thoughts she already had.
+  const [called, setCalled] = useState<Person | null>(null);
   const countdownFromRef = useRef<PanelRect | null>(null);
   const callNoRef = useRef(0);
   const editBackRef = useRef<(() => boolean) | null>(null);
@@ -41,6 +45,12 @@ export default function CallbackApp() {
   useEffect(() => {
     initTelemetry();
     setProfile(loadProfile());
+    void fetch("/api/settings")
+      .then((res) => res.json())
+      .then((s) => {
+        if (typeof s.trickReplayDelaySeconds === "number") setReplayDelayMs(s.trickReplayDelaySeconds * 1000);
+      })
+      .catch(() => {});
   }, []);
 
   const findPerson = useCallback(
@@ -73,7 +83,7 @@ export default function CallbackApp() {
         call.reset();
         return false;
       case "CREATE_CALL":
-        if (create.status === "live" || create.status === "writing") {
+        if (create.status === "live" || create.status === "ending" || create.status === "writing") {
           create.end();
           return true;
         }
@@ -112,6 +122,7 @@ export default function CallbackApp() {
   const { nav, navigate, back, goHome } = useNavStack({ onBack: handleBack, canShow });
   const person = findPerson(nav.personId);
   const here = { personId: nav.personId, callNo: nav.callNo };
+  const callee = person && called?.id === person.id ? called : person;
 
   onResultRef.current = () => {
     setAskingEnd(false);
@@ -154,6 +165,7 @@ export default function CallbackApp() {
 
   const startCall = (p: Person) => {
     callNoRef.current += 1;
+    setCalled(p);
     setAskingEnd(false);
     navigate({ screen: "CALL", personId: p.id, callNo: callNoRef.current }, { replace: true });
     void call.startCall(p, player, p.custom ? () => saved.latestForCall(p.id) : undefined);
@@ -223,9 +235,11 @@ export default function CallbackApp() {
           />
         )}
 
-        {screen === "TRICKS_CAROUSEL" && <TricksScreen mode="carousel" onDone={back} />}
+        {screen === "TRICKS_CAROUSEL" && <TricksScreen mode="carousel" replayDelayMs={replayDelayMs} onDone={back} />}
 
-        {screen === "TRICK_SINGLE" && <TricksScreen mode="single" singleTrickId={nav.trickId} onDone={back} />}
+        {screen === "TRICK_SINGLE" && (
+          <TricksScreen mode="single" singleTrickId={nav.trickId} replayDelayMs={replayDelayMs} onDone={back} />
+        )}
 
         {screen === "CREATE_CALL" && (
           <CreateCallScreen
@@ -248,7 +262,7 @@ export default function CallbackApp() {
           <CharacterTextScreen
             character={person.custom}
             review={screen === "CREATE_REVIEW"}
-            onBack={goHome}
+            onBack={nav.fromDebrief ? back : goHome}
             onEdit={() => navigate({ screen: "CREATE_EDIT", personId: person.id })}
             onCall={() => startCountdown(person.id)}
             onSaveForLater={goHome}
@@ -262,7 +276,9 @@ export default function CallbackApp() {
             onCancel={back}
             onSave={(edit) => {
               saved.saveEdit(person.id, edit);
-              back();
+              // From the thoughts, show what was saved. Its Back button leads to them.
+              if (nav.fromDebrief) navigate({ screen: "CREATE_DETAILS", fromDebrief: true, ...here }, { replace: true });
+              else back();
             }}
             onDelete={() => {
               goHome();
@@ -299,9 +315,9 @@ export default function CallbackApp() {
           />
         )}
 
-        {screen === "RESULT" && person && call.result && (
+        {screen === "RESULT" && callee && call.result && (
           <ResultScreen
-            person={person}
+            person={callee}
             result={call.result}
             onSeeThoughts={() =>
               navigate({
@@ -314,14 +330,14 @@ export default function CallbackApp() {
                 ...here,
               })
             }
-            onCallAgain={() => startCountdown(person.id)}
+            onCallAgain={() => startCountdown(callee.id)}
             onGoHome={leaveCall}
           />
         )}
 
-        {screen === "WAIT_REACT" && person && call.result && (
+        {screen === "WAIT_REACT" && callee && call.result && (
           <WaitReactScreen
-            person={person}
+            person={callee}
             result={call.result}
             debrief={call.debrief}
             debriefStatus={call.debriefStatus}
@@ -330,18 +346,18 @@ export default function CallbackApp() {
           />
         )}
 
-        {screen === "WAIT_FAILED" && person && call.result && (
+        {screen === "WAIT_FAILED" && callee && call.result && (
           <WaitFailedScreen
-            person={person}
+            person={callee}
             result={call.result}
-            onCallAgain={() => startCountdown(person.id)}
+            onCallAgain={() => startCountdown(callee.id)}
             onGoHome={leaveCall}
           />
         )}
 
-        {screen === "DEBRIEF" && person && call.result && call.debrief && (
+        {screen === "DEBRIEF" && callee && call.result && call.debrief && (
           <DebriefScreen
-            person={person}
+            person={callee}
             sessionId={call.sessionId}
             result={call.result}
             debrief={call.debrief}
@@ -350,11 +366,11 @@ export default function CallbackApp() {
               setDebriefScrollY(scrollY);
               navigate({ screen: "TRICK_SINGLE", trickId, ...here });
             }}
-            onOpenDetails={() => {
+            onEditCharacter={() => {
               setDebriefScrollY(window.scrollY);
-              navigate({ screen: "CREATE_DETAILS", personId: person.id });
+              navigate({ screen: "CREATE_EDIT", fromDebrief: true, ...here });
             }}
-            onCallAgain={() => startCountdown(person.id)}
+            onCallAgain={() => startCountdown(callee.id)}
             onGoHome={leaveCall}
           />
         )}

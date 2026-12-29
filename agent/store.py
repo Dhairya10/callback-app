@@ -129,10 +129,13 @@ class _IPv4HTTPServer(ThreadingHTTPServer):
 
 
 def route_public_get(store: SessionStore, raw_path: str) -> tuple[int, Dict[str, Any]]:
-    """Pure HTTP route handler for GET /health and GET /sessions/<session_id>."""
+    """Pure HTTP route handler for GET /health, /app-settings and /sessions/<session_id>."""
     path = (raw_path or "").split("?", 1)[0].rstrip("/")
     if path == "/health":
         return 200, {"ok": True}
+    if path == "/app-settings":
+        # The only settings the browser needs. Prompts and hidden sheets must never be served.
+        return 200, {"trickReplayDelaySeconds": load_settings().tricks.replay_delay_seconds}
     if path.startswith("/sessions/"):
         session_id = path[len("/sessions/") :]
         if not is_valid_session_id(session_id):

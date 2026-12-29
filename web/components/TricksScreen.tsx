@@ -2,16 +2,20 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { TRICKS, TRICKS_BY_ID, type TrickId } from "@/lib/characters";
+import { copy, fill } from "@/lib/copy";
 import { trackEvent } from "@/lib/telemetry";
 import { BackChevronIcon } from "./Icons";
 
 export function TricksScreen({
   mode,
   singleTrickId,
+  replayDelayMs,
   onDone,
 }: {
   mode: "carousel" | "single";
   singleTrickId?: TrickId;
+  /** How long a video holds its last frame before it plays again. */
+  replayDelayMs: number;
   onDone: () => void;
 }) {
   const [index, setIndex] = useState(0);
@@ -34,22 +38,25 @@ export function TricksScreen({
     });
   }, [isSingle, trick.id]);
 
-  // Play only the active card's silent video, starting from the beginning on every swipe/switch
+  // Each card's silent video starts from the beginning. When it ends it pauses on the last frame, then plays again.
   useEffect(() => {
     const v = videoRef.current;
     if (!v) return;
-    try {
+    const playFromStart = () => {
       v.currentTime = 0;
-      const playPromise = v.play();
-      if (playPromise && typeof playPromise.catch === "function") {
-        playPromise.catch(() => {
-          // If phone blocks autoplay, still poster <img> underneath stays visible
-        });
-      }
-    } catch {
-      // Ignore
-    }
-  }, [trick.id]);
+      void v.play().catch(() => {}); // autoplay is blocked: the poster underneath stays visible
+    };
+    let replay: ReturnType<typeof setTimeout> | undefined;
+    const onEnded = () => {
+      replay = setTimeout(playFromStart, replayDelayMs);
+    };
+    v.addEventListener("ended", onEnded);
+    playFromStart();
+    return () => {
+      clearTimeout(replay);
+      v.removeEventListener("ended", onEnded);
+    };
+  }, [trick.id, replayDelayMs]);
 
   // Keyboard arrow navigation in carousel mode for laptop users
   useEffect(() => {
@@ -82,7 +89,7 @@ export function TricksScreen({
           type="button"
           className="tricks-back-btn"
           onClick={onDone}
-          aria-label={isSingle ? "Back to your debrief" : "Back"}
+          aria-label={isSingle ? copy.tricks.backToDebrief : copy.buttons.back}
         >
           <BackChevronIcon />
         </button>
@@ -90,7 +97,7 @@ export function TricksScreen({
 
       {!isSingle && (
         <div className="tricks-title-wrap">
-          <h1 className="tricks-title">Tricks</h1>
+          <h1 className="tricks-title">{copy.tricks.title}</h1>
         </div>
       )}
 
@@ -100,7 +107,7 @@ export function TricksScreen({
             type="button"
             className="trick-peek trick-peek-left"
             onClick={goPrev}
-            aria-label="Previous trick"
+            aria-label={copy.tricks.previous}
           />
         )}
         {hasNext && (
@@ -108,7 +115,7 @@ export function TricksScreen({
             type="button"
             className="trick-peek trick-peek-right"
             onClick={goNext}
-            aria-label="Next trick"
+            aria-label={copy.tricks.next}
           />
         )}
 
@@ -129,7 +136,6 @@ export function TricksScreen({
                 poster={trick.posterSrc}
                 autoPlay
                 muted
-                loop
                 playsInline
                 preload="auto"
                 aria-label={trick.videoAriaLabel}
@@ -153,13 +159,13 @@ export function TricksScreen({
         <div
           className="tricks-dots"
           role="img"
-          aria-label={`Trick ${index + 1} of ${TRICKS.length}`}
+          aria-label={fill(copy.tricks.position, { number: index + 1, total: TRICKS.length })}
         >
           {TRICKS.map((t, i) => (
             <button
               key={t.id}
               type="button"
-              aria-label={`Trick ${i + 1}: ${t.title}`}
+              aria-label={t.title}
               className={`tricks-dot ${i === index ? "tricks-dot-active" : ""}`}
               onClick={() => setIndex(i)}
             />
@@ -169,7 +175,7 @@ export function TricksScreen({
 
       <div className="trick-footer">
         <button type="button" className="btn-primary" onClick={onDone}>
-          Got it
+          {copy.tricks.done}
         </button>
       </div>
     </main>
