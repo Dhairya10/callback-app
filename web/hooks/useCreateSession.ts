@@ -12,9 +12,11 @@ import {
   createVoiceRoom,
   fetchSession,
   muteRoom,
+  noteMicChanges,
   requestToken,
   sendEndCall,
 } from "@/lib/voice";
+import { useKeepScreenOn } from "./useKeepScreenOn";
 
 export type CreateStatus =
   | "idle"
@@ -249,6 +251,7 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
           closeRoom(room);
           return;
         }
+        noteMicChanges(room);
         if (mic?.audioTrack) addMeter(mic.audioTrack as LocalAudioTrack);
         later(() => {
           if (statusRef.current === "connecting") giveUp(MESSAGES.noAnswer);
@@ -295,6 +298,8 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
       if (run === runRef.current) receive({ failed: true });
     }
   }, [receive, setStatus]);
+
+  useKeepScreenOn(status === "connecting" || status === "live" || status === "writing");
 
   useEffect(() => reset, [reset]);
 

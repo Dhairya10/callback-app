@@ -11,9 +11,9 @@ from livekit.agents.llm import ChatContext
 from rich.console import Console
 
 from agent import main as agent_main
-from agent.config import load_life_facts, load_settings
+from agent.config import PlayerProfile, build_character_system_prompt, load_life_facts, load_settings
 from agent.guard import clean_roman_text, fallback_romanize, has_devanagari
-from agent.rtc_utils import build_turn_taking, hold_first_sentence, mostly_hindi
+from agent.rtc_utils import build_turn_taking, hold_first_sentence, log_mic, mostly_hindi
 from agent.session import ReplySegment
 from agent.store import SessionStore, route_public_get
 from agent.telemetry import TelemetryClient
@@ -317,11 +317,18 @@ def test_turn_taking(settings, monkeypatch):
     smart = build_turn_taking(settings)
     assert smart["turn_handling"]["turn_detection"].model == "turn-detector-v1" and smart["vad"] is not None
     settings.turns.smart_end_of_turn = False
+    assert smart["turn_handling"]["preemptive_generation"]["enabled"]
     plain = build_turn_taking(settings)
     assert plain["turn_handling"]["turn_detection"] == "stt" and plain["vad"] is None
 
 
 # -- config and text --------------------------------------------------------
+
+
+def test_they_answer_in_the_language_being_spoken_now():
+    text = build_character_system_prompt(make_call("rajesh").sheet, PlayerProfile("Dhairya", "man"))
+    assert "stay there" not in text
+    assert "When they come back to English, come back too" in text
 
 
 def test_life_facts_come_from_their_own_file():
@@ -333,6 +340,38 @@ def test_life_facts_come_from_their_own_file():
 def test_english_letters_only():
     assert not has_devanagari(fallback_romanize("आपको मेरी चिंता हो रही है ना?"))
     assert clean_roman_text("paapa paid Rs. 47,000") == "Papa paid ₹47,000"
+
+
+# -- the mic log ------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_mic_log_explains_silence_without_what_was_said():
+    noted, on_session, on_room, rpc = [], {}, {}, {}
+
+    def listen(store):
+        return lambda name: lambda fn: store.setdefault(name, fn)
+
+    session = SimpleNamespace(on=listen(on_session), input=SimpleNamespace(audio_enabled=True))
+    room = SimpleNamespace(on=listen(on_room), local_participant=SimpleNamespace(register_rpc_method=listen(rpc)))
+    log_mic(session, room, SimpleNamespace(mic=lambda name, detail="": noted.append((name, detail))))
+
+    on_session["user_state_changed"](SimpleNamespace(old_state="listening", new_state="speaking"))
+    on_session["user_state_changed"](SimpleNamespace(old_state="speaking", new_state="listening"))
+    on_session["user_transcription_timeout"](SimpleNamespace(speech_duration=1.24))
+    await rpc["mic_note"](SimpleNamespace(payload='{"name": "page_hidden"}'))
+    await rpc["mic_note"](SimpleNamespace(payload='{"name": "NOT a note", "detail": "x"}'))
+    await rpc["mic_note"](SimpleNamespace(payload="broken"))
+    on_room["participant_disconnected"](None)
+    session.input.audio_enabled = False  # the call is over, so leaving is normal
+    on_room["participant_disconnected"](None)
+    assert noted == [
+        ("speech_start", ""),
+        ("speech_end", "0.0s"),
+        ("no_words", "1.2s of speech, nothing recognised"),
+        ("browser:page_hidden", ""),
+        ("connection_lost", ""),
+    ]
 
 
 # -- trace and inspector ----------------------------------------------------
@@ -349,17 +388,18 @@ def test_trace_reaches_the_inspector_but_never_the_public_store(tmp_path, settin
     tracer.stt(1, turn.user_raw, 3.2)
     tracer.llm_reply(1, turn.npc_raw, 700)
     tracer.tts_speak(1, "voice", 1400)
+    tracer.mic("no_words", "1.2s")
     tracer.thought(turn, call.state)
     tracer.call_end(call, "player_ended", 3000)
     tracer.creator_done("complete", {"character": {"name": "Neha", "sealedSheet": "secret"}}, 10)
     out = buf.getvalue()
-    for marker in ("CALL STARTED", "[STT]", "[really]", "[LLM]", "[TTS]", "[BG T1]", "CALL ENDED"):
+    for marker in ("CALL STARTED", "[STT]", "[really]", "[LLM]", "[TTS]", "[MIC]", "[BG T1]", "CALL ENDED"):
         assert marker in out, marker
     assert "secret" not in out
     assert route_public_get(SessionStore(tmp_path), f"/sessions/{SID}.events.jsonl")[0] == 400
     assert list_sessions(tmp_path)[0]["session_id"] == SID
     status, _, body = route_inspector_api(tmp_path, f"/api/sessions/{SID}")
-    assert status == 200 and len(json.loads(body)["events"]) == 7
+    assert status == 200 and len(json.loads(body)["events"]) == 8
 
 
 def test_trace_off_writes_nothing(tmp_path, settings):

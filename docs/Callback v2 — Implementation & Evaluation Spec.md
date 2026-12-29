@@ -30,7 +30,7 @@ These win wherever the wireframe notes or [callback-v2-gameplay.md](./callback-v
 |---|---|---|
 | **Opening line** | `"So, who do you want to talk about?"` | `CreateOpen`, note `sc1` |
 | **Who runs the call** | The character does. No steps, no private notes, no counts ([why](./conversation_flow_rca.md)). Code handles only silence, lost connections and one nudge at 20 minutes | The five beats in `k1`, `k2` |
-| **Greeting and language** | They write their own hello for each call, in English, then follow the language the caller uses | First lines in `g1` |
+| **Greeting and language** | They write their own hello for each call, in English, then answer in the language the caller is using right now: Hindi gets Hindi, English gets English | First lines in `g1` |
 | **Earning a yes** | They change their mind only when something really gets through to them, and that is their call. Repeating "please" shouldn't win. A brush-off is optional | `k1` |
 | **One bad line** | The first hurtful line makes them go cold, and it can be repaired. Hurting them again is a no | — |
 | **Result matches the call** | It is judged from what was actually said, and never changed afterwards | — |
@@ -262,7 +262,7 @@ flowchart LR
 ### 3.1 Mode A — Voice Character Creator (`agent/creator.py`, Notes `c1`–`c10`, `sc1`, `k7`)
 
 1. **Voice & Audio Setup:**
-   - Uses one dedicated warm, curious `bulbul:v4-flash` speaker reserved **exclusively** for the Creator friend (never assigned to Meera, Papa, Rajesh, or any of the 6 created-character faces).
+   - The Creator friend's voice is set by `voices.creator` in [`agent/settings.yaml`](../agent/settings.yaml). It may be shared with a character: today it is Meera's.
    - Configures longer thinking-pause endpointing (`endpointing={"mode": "fixed", "min_delay": 2.0, "max_delay": 3.5}` + silence steps: `8s` silence → speaks `"Take your time."`; `20s` additional silence → auto-wraps with what was captured).
    - Before every TTS utterance, converts any Devanagari words to clean English letters via `transliterate_to_roman()` and sends `perform_rpc("creator_prompt", {"text": english_letters_line})` so the browser's `Newsreader` `h1` matches what the app is saying word-for-word.
 
@@ -338,7 +338,7 @@ Every rehearsal call is an ordinary phone call. The prompt ([agent/config.py](..
 | **Polite Brush-Off (`Amber` Trap)** | `"Let’s revisit this next quarter."` | `"Wait for now, beta. We’ll talk in a few months."` | `"I’ll try."` |
 | **Can Agree To (`authority_ceiling`)** | Taking your case to her boss, **with your number and a date** (cannot approve an exception alone; normal policy leave she can) | His support, or a fixed time window to try it | A clear working rule, a new date, or one task less |
 | **Draft `life_facts` *(Color Only; Caller Wins on Shared Life; edit them in [`agent/life_facts.yaml`](../agent/life_facts.yaml), which wins over this table)*** | • Eight years in HR.<br>• Her boss turned down the last exception she asked for, because she had no proof.<br>• Her own promotion came a year late. | • Thirty years in the same company.<br>• Once said no to a job in another city, and still thinks about it.<br>• Walks every morning with two old friends. | • Manager for five years, with a team of nine.<br>• His own boss asks him for an update every morning.<br>• Used to do your job, and worked every weekend himself. |
-| **Voice (`bulbul:v4-flash`)** | `simran_enhi_customer` | `ratan_hi_customer_expressive` | `dev_en_conversational` |
+| **Voice (`bulbul:v4-flash`)** | `simran_enhi_customer` | `ratan_hi_customer_expressive` | `rahul_hi_conversational` |
 
 #### When They Go Cold, and How to Repair It
 - **First hurtful line** (`what_shuts_them_down`): they go cold and let it show, in their own words.
@@ -356,34 +356,37 @@ LiveKit's cloud end-of-turn detector listens for whether the player *sounds* fin
 - **Our own cut-off (`finished_score: 0.12`):** LiveKit's cut-off for Hindi is 0.63, which made most finished Hinglish lines wait too. Chosen from 66 synthetic clips, so tune it by ear.
 - **Limits:** 7,500 checks a month are free, and there is also a per-minute limit. When either is hit, that call just uses the `0.6s` pause.
 - **The local backup model is off:** it needs over 300 MB, and the server has 512 MB.
+- **Early start:** the reply is written while the app is still waiting to be sure they've finished, and thrown away if they go on. Nothing is spoken, remembered or acted on early. Speech recognition sends the words after `0.25s` of silence (`vad_min_silence_ms`); at `0.35s` they came too late to help, and at `0.15s` sentences got chopped.
+
+#### Explaining a "Can You Hear Me?"
+- **Mic log (`log_mic` in [`agent/rtc_utils.py`](../agent/rtc_utils.py)):** when speech starts and stops, a voice heard with no words, a lost connection, and mic or page changes the browser reports (`mic_note` RPC). It never holds what was said, and changes nothing about the call. With `DEV_TRACE=1` it is also in the inspector.
+- **Screen stays on:** the web app asks the browser to keep the screen on during a call and while creating a character ([`useKeepScreenOn.ts`](../web/hooks/useKeepScreenOn.ts)). It can't stop someone pressing the lock button.
 
 #### Speech, Language, 3-Way Player Gender & Configurable Per-Avatar Voice Map
 - **Natural Speech (`k2`):** Zero forced catchphrases or caricatured accents; sparse caller-name use; dynamic `sarvam.TTS` switching (`en-IN` default for English digit pronunciation ↔ `hi-IN` when most of the words in a reply are Hindi).
 - **3-Way Player Gender Rule (resolving Note `b2b`'s `Skip`):** `woman` → feminine Hindi verbs (`रही हो`); `man` → masculine (`रहे हो`); `none` (`Skip`) → polite gender-neutral Hindi phrasing (`आप` constructions & infinitives, zero guessed `रहा/रही` singular participles unless caller self-identifies in speech).
 - **Configurable Per-Avatar Voice Map in [`agent/settings.yaml`](../agent/settings.yaml):**
-  Maintain an explicit 10-slot voice map in `agent/settings.yaml` using placeholder `bulbul:v4-flash` speaker IDs initially so every built-in character, the dedicated Creator friend, and each of the 6 created-character avatars can be hand-tuned solely in YAML config:
+  Ten slots: the Creator friend, the three built-in characters and the 6 avatars. All were picked by ear on 29 Dec. Voices may be shared, but never between a woman and a man:
 
   ```yaml
   voices:
     model: bulbul:v4-flash
-    # Dedicated warm friend voice for Create 1 (never shared with any character)
-    creator: placeholder_creator_voice
+    creator: simran_enhi_customer
 
     # Built-in characters
     meera: simran_enhi_customer
     papa: ratan_hi_customer_expressive
-    rajesh: dev_en_conversational
+    rajesh: rahul_hi_conversational
 
     # Created-character avatars (mapped 1:1 by face_id; updates automatically when avatar is changed in CreateEdit)
     avatars:
-      woman_young: placeholder_woman_young_voice
-      woman_middle: placeholder_woman_middle_voice
-      woman_older: placeholder_woman_older_voice
-      man_young: placeholder_man_young_voice
-      man_middle: placeholder_man_middle_voice
-      man_older: placeholder_man_older_voice
+      woman_young: simran_enhi_customer
+      woman_middle: sanchita_enhi_companion
+      woman_older: shalini_enhi_companion
+      man_young: sunny_enhi_customer
+      man_middle: rahul_hi_conversational
+      man_older: ratan_hi_latenight_warm
   ```
-  *(Code initializes these slots with working `bulbul:v4-flash` placeholder speaker IDs out of the box so local testing runs immediately before manual voice curation.)*
 
 ---
 
@@ -454,6 +457,7 @@ One LLM call (`gpt-6.3-astra`, running alongside `debrief.py` during the `#0A0A0
 | `create` | Agent → Web | `creator_prompt` | `{"text": "What’s Neha like?"}` | Updates `Create` `64px`/`52px` Newsreader `h1` word-for-word as TTS speaks |
 | `create` | Agent → Web | `character_created` | `{"empty": false, "character": {"id", "name", "contactTitle", "homeLine", "description", "faceId", "gender", "sealedSheet", "intake"}}` or `{"failed": true}` | Auto-saves to `localStorage` & opens `CREATE_REVIEW` (or `HOME` if `empty: true`, or the `Try again` message if `failed: true`) |
 | `both` | Agent → Web | `no_sound` | `{"active": true \| false}` | Toggles `"We can’t hear you. Check your mic."` |
+| `both` | Web → Agent | `mic_note` | `{"name": "page_hidden", "detail": ""}` | None. Only written to the mic log |
 | `both` | Web → Agent | `end_call` | `{}` | On `create`: immediate wrap with partial STT; On `call`: parallel Outcome + Debrief |
 | `call` | Agent → Web | `call_started` | `{"startedAtMs": 1766...}` | Stops ringtone, starts `00:00` count-up timer |
 | `call` | Agent → Web | `face_updated` | `{"turnIndex": 2, "face": "surprised"}` | Animates `180×180` `NpcAvatar` live across the 6 expressions |

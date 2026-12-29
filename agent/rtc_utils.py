@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from typing import Any, AsyncIterable, Dict, Optional, Tuple
 
 from livekit import rtc
@@ -121,7 +122,9 @@ def build_turn_taking(settings: Settings) -> Dict[str, Any]:
             "turn_detection": detector or "stt",
             "endpointing": {"mode": "fixed", "min_delay": turns.min_delay, "max_delay": turns.max_delay},
             "interruption": {"mode": "vad", "min_words": 2},
-            "preemptive_generation": {"enabled": False},
+            # Start writing the reply while waiting to be sure they've finished. If they go on, it is thrown
+            # away: nothing is spoken, remembered or acted on until the turn is really over.
+            "preemptive_generation": {"enabled": True},
         },
     }
 
@@ -167,6 +170,47 @@ class Voice:
             self.lang = want
         except Exception as exc:
             logger.debug("Could not switch the voice to %s: %s", want, exc)
+
+
+NO_WORDS_AFTER_S = 3.0  # a voice was heard, but no words came back in this time
+_NOTE_RE = re.compile(r"^[a-z_]{1,40}$")
+
+
+def log_mic(session: Any, room: rtc.Room, tracer: Any) -> None:
+    """
+    Write down what happened to the player's mic, to explain a "can you hear me?" later. Never what they
+    said. It only watches, and changes nothing about the call.
+    """
+    started: Dict[str, float] = {}
+
+    @session.on("user_state_changed")
+    def _on_state(ev: Any) -> None:
+        if ev.new_state == "speaking":
+            started["at"] = time.monotonic()
+            tracer.mic("speech_start")
+        elif ev.old_state == "speaking":
+            tracer.mic("speech_end", f"{time.monotonic() - started.get('at', time.monotonic()):.1f}s")
+
+    @session.on("user_transcription_timeout")
+    def _on_no_words(ev: Any) -> None:
+        tracer.mic("no_words", f"{ev.speech_duration:.1f}s of speech, nothing recognised")
+
+    @room.local_participant.register_rpc_method("mic_note")
+    async def _on_note(data: Any) -> str:
+        note = parse_metadata(getattr(data, "payload", ""))
+        name = str(note.get("name") or "")
+        if _NOTE_RE.match(name):
+            tracer.mic(f"browser:{name}", str(note.get("detail") or "")[:80])
+        return json.dumps({"ok": True})
+
+    @room.on("participant_disconnected")
+    def _on_left(_p: Any) -> None:
+        if session.input.audio_enabled:  # still on during a call, off once it is over
+            tracer.mic("connection_lost")
+
+    @room.on("participant_connected")
+    def _on_back(_p: Any) -> None:
+        tracer.mic("connection_back")
 
 
 def stop_listening(session: Any) -> None:

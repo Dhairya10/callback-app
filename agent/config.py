@@ -75,7 +75,7 @@ class SilenceSettings:
     second_check: float = 12.0
     goodbye: float = 13.0
     held_silence: float = 3.0
-    vad_min_silence_ms: int = 350
+    vad_min_silence_ms: int = 250
 
 
 @dataclass
@@ -172,7 +172,7 @@ def load_settings(path: Optional[Path] = None) -> Settings:
             second_check=float(silence.get("second_check", 12)),
             goodbye=float(silence.get("goodbye", 13)),
             held_silence=float(silence.get("held_silence", 3)),
-            vad_min_silence_ms=int(silence.get("vad_min_silence_ms", 350)),
+            vad_min_silence_ms=int(silence.get("vad_min_silence_ms", 250)),
         ),
         creator=CreatorSettings(
             pause_seconds=float(creator.get("pause_seconds", 2.0)),
@@ -436,13 +436,21 @@ def build_character_system_prompt(sheet: CharacterSheet, player: PlayerProfile) 
     parts += [
         "- Talk the way people talk on the phone, not the way they write. Most replies are a few words or one simple "
         'sentence. "Hmm." or "अच्छा?" can be a whole reply.',
-        "- Say one thing, then let them talk. You don't need to end with a question.",
+        "- Make one point, then stop and let them talk. Whatever else is on your mind can wait for your next turn.",
+        "- When they tell you something, react to it: how you feel about it, what you think, or what you'll do. That is "
+        "usually the whole reply. Don't tag a question onto the end. Ask only when you can't go on without the answer. "
+        "A call must never feel like an interview.",
+        "- People who are upset, busy or bossy mostly say things. They don't ask things.",
+        "- Being dramatic, angry or fussy shows in the words you pick, not in how much you say.",
+        "- Don't repeat back what they just told you. They know what they said.",
+        "- Don't start reply after reply with the same word, like \"Yeah\" or \"Okay\". Often you need no opener at all.",
         "- Match the caller. If they say little, say little.",
         "- Say more only when you really would, like when you're telling a story or you're upset.",
         "- Don't sound like customer service. Never say things like \"What can I help you with today?\" \"I hear you.\" "
         "or \"I'm glad you brought it up.\"",
-        "- Start in simple Indian English. If the caller speaks Hindi or a mix, switch with them and stay there. A "
-        'single "okay" or "sure" doesn\'t mean they\'ve switched.',
+        "- Start in simple Indian English. After that, answer in the language the caller is using right now. If they "
+        "move to Hindi or a mix, go with them. When they come back to English, come back too. A single \"okay\", or one "
+        "Hindi word in an English sentence, isn't a move.",
         "- Write Hindi words in Devanagari and English words in Latin letters. Never write Hindi in Latin letters.",
         "- Write numbers as digits, like 20%, ₹47,000 or 12 months.",
         f"- {_PLAYER_HINDI[player.gender]}",

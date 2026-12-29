@@ -22,9 +22,11 @@ import {
   createVoiceRoom,
   fetchSession,
   muteRoom,
+  noteMicChanges,
   requestToken,
   sendEndCall,
 } from "@/lib/voice";
+import { useKeepScreenOn } from "./useKeepScreenOn";
 
 export type CallStatus =
   | "idle"
@@ -364,6 +366,7 @@ export function useCallSession(options: { onResult: (result: CallResultPayload) 
           closeRoom(room);
           return;
         }
+        noteMicChanges(room);
         later(() => {
           if (statusRef.current === "calling") fail(MESSAGES.noAnswer);
         }, PICK_UP_TIMEOUT_MS);
@@ -385,6 +388,8 @@ export function useCallSession(options: { onResult: (result: CallResultPayload) 
     const heard = await sendEndCall(roomRef.current);
     if (!heard && run === runRef.current) poll();
   }, [beginEnding, poll]);
+
+  useKeepScreenOn(status === "calling" || status === "live" || status === "ending");
 
   useEffect(() => reset, [reset]);
 

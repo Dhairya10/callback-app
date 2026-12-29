@@ -1,6 +1,6 @@
 "use client";
 
-import { Room, RoomEvent, Track, type RemoteTrack, type RpcInvocationData } from "livekit-client";
+import { Room, RoomEvent, Track, TrackEvent, type RemoteTrack, type RpcInvocationData } from "livekit-client";
 
 /** What both voice sessions share: the mic check, the room, and the messages. */
 
@@ -82,6 +82,33 @@ export function createVoiceRoom(handlers: Record<string, RpcHandler>, onVoice?: 
     });
   }
   return room;
+}
+
+/**
+ * Tell the agent's log what the browser did to the mic, to explain a "can you hear me?" later.
+ * Call it once the mic is on. Never what was said, and a note that doesn't arrive is simply lost.
+ */
+export function noteMicChanges(room: Room): void {
+  const note = (name: string, detail = "") => {
+    const agent = Array.from(room.remoteParticipants.values())[0];
+    if (!agent) return;
+    void room.localParticipant
+      .performRpc({ destinationIdentity: agent.identity, method: "mic_note", payload: JSON.stringify({ name, detail }) })
+      .catch(() => {});
+  };
+
+  const track = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track;
+  track?.on(TrackEvent.AudioSilenceDetected, () => note("mic_silent"));
+  track?.on(TrackEvent.UpstreamPaused, () => note("mic_paused"));
+  track?.on(TrackEvent.UpstreamResumed, () => note("mic_resumed"));
+  track?.on(TrackEvent.Ended, () => note("mic_ended"));
+  room.on(RoomEvent.ActiveDeviceChanged, (kind) => note("device_changed", kind));
+  room.on(RoomEvent.Reconnected, () => note("reconnected"));
+
+  // A locked phone or another app in front hides the page, and the browser may then stop the mic.
+  const onVisibility = () => note(document.hidden ? "page_hidden" : "page_visible");
+  document.addEventListener("visibilitychange", onVisibility);
+  room.once(RoomEvent.Disconnected, () => document.removeEventListener("visibilitychange", onVisibility));
 }
 
 /** Silence both sides at once, but stay in the room for the result. */

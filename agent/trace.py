@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 from datetime import datetime, timezone
@@ -14,6 +15,8 @@ from rich.text import Text
 
 from .config import Settings
 from .session import CallSession, CallState, TurnRecord
+
+logger = logging.getLogger("callback.trace")
 
 
 def is_dev_trace_enabled() -> bool:
@@ -213,6 +216,14 @@ class DevTracer:
             return
         self._emit("timer", {"name": name, "detail": detail})
         self._print(f"  [dim][TIMER]  {name}{' · ' + detail if detail else ''}[/dim]")
+
+    def mic(self, name: str, detail: str = "") -> None:
+        """What happened to the player's mic. Also in the normal log, so it is there in production too."""
+        logger.info("mic %s: %s%s", self.session_id, name, f" ({detail})" if detail else "")
+        if not self.enabled:
+            return
+        self._emit("mic", {"name": name, "detail": detail})
+        self._print(f"  [dim][MIC]    {name}{' · ' + escape(detail) if detail else ''}[/dim]")
 
     def call_end(self, session: CallSession, reason: str, outcome_ms: int) -> None:
         if not self.enabled:

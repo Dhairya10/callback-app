@@ -412,6 +412,8 @@ function render() {
       creatorDone = d;
     } else if (ev.type === "timer") {
       timers.push({ elapsed_s: ev.elapsed_s, ...d });
+    } else if (ev.type === "mic") {
+      timers.push({ elapsed_s: ev.elapsed_s, ...d, name: "mic " + d.name });
     } else if (ev.turn_index != null) {
       if (!turns.has(ev.turn_index)) {
         turns.set(ev.turn_index, { turn_index: ev.turn_index });

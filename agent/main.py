@@ -31,11 +31,13 @@ from .creator import run_creator_call
 from .debrief import finalize_debrief, select_moments
 from .evaluation import build_wait_faces, judge_outcome
 from .rtc_utils import (
+    NO_WORDS_AFTER_S,
     Voice,
     build_llm,
     build_stt,
     build_turn_taking,
     hold_first_sentence,
+    log_mic,
     message_text,
     parse_metadata,
     send_rpc,
@@ -432,6 +434,7 @@ async def run_rehearsal_call(ctx: JobContext, settings: Settings, meta: Dict[str
         llm=build_llm(settings),
         tts=voice.tts,
         user_away_timeout=None,
+        transcription_timeout=NO_WORDS_AFTER_S,  # only for the log
         **build_turn_taking(settings),
     )
 
@@ -447,7 +450,7 @@ async def run_rehearsal_call(ctx: JobContext, settings: Settings, meta: Dict[str
         agent.replying_to = None
         ask = (
             "The caller has gone quiet for about ten seconds. Say one short, natural check-in, in character and in "
-            "the language of the call. Don't use their name. Don't agree to anything."
+            "the language they last spoke. Don't use their name. Don't agree to anything."
             if step == 1
             else "The caller is still quiet. Say one short, natural sentence: you may have to go soon, and are they "
             "still there? Don't agree to anything."
@@ -480,6 +483,7 @@ async def run_rehearsal_call(ctx: JobContext, settings: Settings, meta: Dict[str
         on_timer_event=tracer.timer_event,
     )
     agent.timers = timers
+    log_mic(session, ctx.room, tracer)
 
     @ctx.room.local_participant.register_rpc_method("end_call")
     async def _on_end(_data: Any) -> str:

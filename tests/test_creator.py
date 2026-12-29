@@ -267,14 +267,17 @@ def test_name_and_gender_come_from_what_was_saved(settings):
     assert custom_character_sheet(custom, None).what_moves_them  # still playable without the hidden part
 
 
-def test_every_voice_works_and_the_friend_has_their_own(settings):
+def test_every_voice_works_and_fits_the_avatar(settings):
     from livekit.plugins.sarvam.tts import MODEL_SPEAKER_COMPATIBILITY
 
     v = settings.voices
     everyone = [*v.built_in.values(), *v.avatars.values()]
     known = MODEL_SPEAKER_COMPATIBILITY[v.model]["all"]
     assert all(s in known for s in [v.creator, *everyone])
-    assert v.creator not in everyone and len(set(everyone)) == len(everyone)
+    # A voice may be shared, but never between a woman and a man.
+    women = {v.built_in["meera"], *(s for f, s in v.avatars.items() if f.startswith("woman_"))}
+    men = {v.built_in["papa"], v.built_in["rajesh"], *(s for f, s in v.avatars.items() if f.startswith("man_"))}
+    assert not women & men
 
 
 def test_interview_rules_are_in_the_prompt(settings):

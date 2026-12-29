@@ -58,6 +58,20 @@ uv run --project agent python tools/inspector.py
 
 The inspector needs `DEV_TRACE=1` in `agent/.env`. It is for development only.
 
+### Test on your phone
+
+Phone browsers only allow the mic on `https`, so open the app through a Cloudflare tunnel. With terminals 1 and 2 running:
+
+```bash
+brew install cloudflared   # once
+cloudflared tunnel --url http://localhost:3000
+```
+
+Open the `trycloudflare.com` link it prints on your phone.
+
+- The link changes every time you restart the tunnel, and created characters are saved per link.
+- Anyone with the link can make calls on your API keys, so stop the tunnel with `Ctrl+C` when you're done.
+
 ---
 
 ## 3. Change things without code

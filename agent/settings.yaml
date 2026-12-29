@@ -4,22 +4,21 @@
 
 voices:
   model: bulbul:v4-flash
-  # The friend who helps create a character. Don't give this voice to anyone else.
-  creator: ishita_enhi_companion        # placeholder, pick by ear
+  # Picked by ear on 29 Dec 2026. To compare them again, open scripts/results/voice_picker.html.
+  creator: simran_enhi_customer         # the friend who helps create a character
 
   meera: simran_enhi_customer
   papa: ratan_hi_customer_expressive
-  rajesh: dev_en_conversational
+  rajesh: rahul_hi_conversational
 
   # Created characters. The voice follows the avatar, so changing the avatar changes the voice.
-  # These are all working placeholders. Pick the final ones by ear.
   avatars:
-    woman_young: shalini_enhi_customer
+    woman_young: simran_enhi_customer
     woman_middle: sanchita_enhi_companion
-    woman_older: roopa_hi_companion
+    woman_older: shalini_enhi_companion
     man_young: sunny_enhi_customer
-    man_middle: shubh_enhi_companion
-    man_older: ashok_hi_character
+    man_middle: rahul_hi_conversational
+    man_older: ratan_hi_latenight_warm
 
 call:
   wrap_up_after_seconds: 1200    # one nudge to wrap up naturally. Never a cut-off
@@ -37,7 +36,7 @@ silence:
   second_check: 12               # after the first one
   goodbye: 13                    # after the second one, then the call ends
   held_silence: 3                # a pause this long after a pushback counts as holding the silence
-  vad_min_silence_ms: 350
+  vad_min_silence_ms: 250        # how soon their words are sent on. Lower is faster but chops sentences
 
 creator:
   pause_seconds: 2.0             # thinking pause allowed before the friend replies

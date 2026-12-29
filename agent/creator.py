@@ -32,6 +32,7 @@ from .rtc_utils import (
     Voice,
     build_llm,
     build_stt,
+    log_mic,
     message_text,
     send_rpc,
     stop_listening,
@@ -120,7 +121,7 @@ def clean_hidden(raw: Any) -> Dict[str, Any]:
 
 _HIDDEN_GUIDE = """HIDDEN SHEET (the player never sees it). It says how this person acts on a phone call, whatever the call is about.
 - how_they_talk: how they sound on the phone, in one or two short sentences: pace, tone, how much they say, slang or words they use a lot. Take it from what the player said.
-- sample_lines: 4 or 5 very short lines they might say on an ordinary call, a few words each, in their own style. A mix: chatting, listening, being unsure. Never about a specific topic, and never polite office or customer-service talk.
+- sample_lines: 4 or 5 very short lines they might say on an ordinary call, a few words each, in their own style. A mix: chatting, listening, being unsure. Every line starts differently. No catchphrases, unless the player quoted one. Never about a specific topic, and never polite office or customer-service talk.
 - when_brought_up: their first reaction when something is raised, such as laughing it off. A reaction, never a question to ask.
 - when_pushed: what they do when pressed, such as acting a little hurt and saying "we're one team".
 - worry_underneath: what they are really afraid of losing. Specific to this person.
@@ -130,6 +131,8 @@ _HIDDEN_GUIDE = """HIDDEN SHEET (the player never sees it). It says how this per
 - authority_ceiling: the most they can really agree to, given who they are to the player.
 - life_facts: exactly 3 small facts about their life that fit everything said. Colour only.
 Rules for the hidden sheet:
+- TRAITS ARE THINGS THEY SAY OR DO, NOT QUESTIONS THEY ASK. Someone who micromanages says "Send it to me first, I'll check it", not "Which part exactly?". Someone nosy guesses out loud. Someone strict tells you how it is.
+- SHORT, EVEN WHEN UPSET. A dramatic, angry or fussy person still makes one point at a time on the phone. Never write that they list, explain or go through everything.
 - NOT TOO NICE. Never make them easier than the player described. If the player said strict, they are strict on the call. If the player only said nice things, they still have a real reason to say no.
 - Never write their name, and never use he, she, him or her for them. Write "you" for this person and "the caller" for the player. The name and gender can change later.
 - Write any Hindi words in Devanagari and English words in Latin letters."""
@@ -653,6 +656,7 @@ async def run_creator_call(ctx: JobContext, settings: Settings, meta: Dict[str, 
         },
     )
     tracer.creator_start(voice.speaker, settings)
+    log_mic(session, ctx.room, tracer)
 
     @ctx.room.local_participant.register_rpc_method("end_call")
     async def _on_end(_data: Any) -> str:
