@@ -64,7 +64,6 @@ class TurnRecord:
     eval_version: int = 0
     silence_before_s: float = 0.0
     held_silence: bool = False
-    yes_allowed: bool = False
     turn_e2e_ms: Optional[int] = None
     first_sentence_ms: Optional[int] = None
     thought_ms: Optional[int] = None
@@ -88,7 +87,6 @@ class TurnRecord:
             "npc_roman": self.npc_roman,
             "eval": self.eval.to_dict() if self.eval else None,
             "eval_status": self.eval_status,
-            "yes_allowed": self.yes_allowed,
             "silence_before_s": round(self.silence_before_s, 1),
             "held_silence": self.held_silence,
             "turn_e2e_ms": self.turn_e2e_ms,
@@ -98,7 +96,7 @@ class TurnRecord:
 
 
 # ---------------------------------------------------------------------------
-# Call state: may they say yes yet?
+# Call state: what has happened so far. For the result and the debrief, never sent to the character.
 # ---------------------------------------------------------------------------
 
 
@@ -113,26 +111,8 @@ class CallState:
     agreed: Optional[str] = None
     refused: Optional[str] = None
 
-    def missing_for_yes(self) -> List[str]:
-        missing: List[str] = []
-        if self.hurt_count >= 2:
-            missing.append("they have hurt you twice")
-        elif self.temperature == "cold":
-            missing.append("you are still hurt, and they haven't put it right")
-        if not self.pushed_back:
-            missing.append("you haven't pushed back yet")
-        if not self.brush_off_tried:
-            missing.append("you haven't tried your brush-off yet")
-        if not self.moved_by:
-            missing.append("nothing they said has really moved you yet")
-        return missing
-
-    @property
-    def yes_allowed(self) -> bool:
-        return not self.missing_for_yes()
-
     def to_dict(self) -> Dict[str, Any]:
-        return {**self.__dict__, "moved_by": list(self.moved_by), "yes_allowed": self.yes_allowed}
+        return {**self.__dict__, "moved_by": list(self.moved_by)}
 
 
 def compute_call_state(turns: List[TurnRecord]) -> CallState:
@@ -282,11 +262,6 @@ class CallSession:
     @property
     def player_spoke(self) -> bool:
         return any(t.user_raw.strip() for t in self.turns)
-
-    def eval_ready_for_next_reply(self, current: TurnRecord) -> bool:
-        """A late or failed check on the last reply means "not yet"."""
-        earlier = [t for t in self.turns if t.turn_index < current.turn_index]
-        return bool(earlier) and earlier[-1].eval_status == "done"
 
 
 def _norm(text: str) -> str:

@@ -76,7 +76,11 @@ export function ResultScreen({
   onGoHome: () => void;
 }) {
   return (
-    <main className="screen outcome" style={{ backgroundColor: outcomeBackground(result.color) }}>
+    // A color says how the call went. With too little said there is nothing to say, so it stays black.
+    <main
+      className="screen outcome"
+      style={{ backgroundColor: result.debriefEligible ? outcomeBackground(result.color) : undefined }}
+    >
       <p className="outcome-timer">Call ended · {formatTimer(result.durationSec)}</p>
       <div className="outcome-center">
         <RoundFace faceId={person.faceId} size={180} blink />

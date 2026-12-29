@@ -64,7 +64,6 @@ class TelemetryClient:
                 "turn_index": turn.turn_index,
                 "mood": ev.mood if ev else None,
                 "impact": ev.impact if ev else None,
-                "yes_allowed": turn.yes_allowed,
                 "held_silence": turn.held_silence,
                 "first_sentence_ms": turn.first_sentence_ms,
                 "turn_e2e_ms": turn.turn_e2e_ms,

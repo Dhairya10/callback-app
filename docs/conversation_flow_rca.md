@@ -1,6 +1,6 @@
 # Why the calls feel robotic: root cause and fix plan
 
-28 Dec 2026 · Status: **ready for your review. No code has been changed.**
+28 Dec 2026 · Status: **approved and built.** The causes below describe the app before the fix, so some line links have moved. [What we built and measured](#what-we-built-and-measured) is at the end.
 
 ## Summary
 
@@ -281,22 +281,24 @@ First, replay the opening turns from today's calls with the old and new wording,
 
 The last row matters most, because nothing in code holds back a yes any more. After these checks, the real test is you calling each of them.
 
-## What changes once you approve
+## What we built and measured
 
-| Step | What | Where |
+Everything in fixes A to G is in. Your own lines from the logged calls were replayed with the old and new wording:
+
+| Check | Old wording | New wording |
 |---|---|---|
-| 1 | Remove the script, private note and yes check; new reply length, greeting and language | [config.py](../agent/config.py), [main.py](../agent/main.py), [session.py](../agent/session.py), [rtc_utils.py](../agent/rtc_utils.py), the [call inspector](../tools/inspector.py), tests |
-| 2 | First reactions and sample lines | [agent/scenarios/](../agent/scenarios/), [creator.py](../agent/creator.py) |
-| 3 | Waiting for people to finish, and the creator friend | [main.py](../agent/main.py), [creator.py](../agent/creator.py), [settings.yaml](../agent/settings.yaml) |
-| 4 | Checks for how the characters sound | `scripts/eval_v2_characters.py` (you run it) |
+| Typical reply | 19 words | 9 words |
+| Longest reply | 46 words | 16 words |
+| Replies with a question | 13 of 14 | 7 of 14 |
+| "Okay." switched Papa to English | Yes | No |
+| Same greeting every time | Yes | No, 5 or 6 different ones in 6 tries |
 
-The v2 spec and both v2 diagrams still describe the five steps, the fixed greetings, the required brush-off and the yes check before each reply. They'll be updated along with step 1.
+**Does winning still take skill?** In 5 simulated calls where the caller only pleaded, nobody got a yes. All 4 with a skilled caller did. Rajesh first gave part of the ask to a pleader, so his first reaction now says that agreeing quickly is "a reflex, not a real yes". These are small samples: `scripts/eval_v2_characters.py` runs the full set.
 
-I'd stop after step 1 so you can make a few calls, because it changes what they say the most.
+**Changed while building:**
+- **Greetings:** asked for one hello, the model wrote "Hello, Dhairya." nearly every time. It now writes five and code picks one.
+- **"I hear you"** kept coming back, so it joined the lines they are told not to say.
+- **Papa's fixed lines** (silence check-ins and his usual way of dodging) are in English now, to match starting in English.
+- **Waiting for people to finish:** we use our own cut-off, because LiveKit's own one for Hindi made most finished Hinglish lines wait too. It is `finished_score` in [settings.yaml](../agent/settings.yaml). The first 7,500 checks a month are free. The local backup is off, because it needs over 300 MB and the server has 512 MB. If LiveKit can't answer, the app waits 0.6 seconds, as before.
 
-## Please check these while reviewing
-
-I made these two choices myself. Tell me if either is wrong.
-
-1. **Everyone starts in English, Papa and created characters included.** Papa opens in Hindi today, so this changes him the most.
-2. **Two fixed lines stay:** "I can't hear you" when the mic is silent, and the goodbye when nobody has spoken for about 35 seconds. They cover technical problems, not conversation.
+**Still to judge by ear:** real calls with your own voice, especially the pauses and Hinglish.

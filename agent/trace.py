@@ -154,21 +154,6 @@ class DevTracer:
             f"           [dim]words={words} quiet before={silence_before_s:.1f}s[/dim]"
         )
 
-    def state(self, turn_index: int, state: CallState, yes_allowed: bool, private_note: str) -> None:
-        """What was decided before they spoke."""
-        if not self.enabled:
-            return
-        self._emit(
-            "state",
-            {"state": state.to_dict(), "yes_allowed": yes_allowed, "private_note": private_note},
-            turn_index=turn_index,
-        )
-        verdict = "[green]may say yes[/green]" if yes_allowed else "[yellow]not yet[/yellow]"
-        self._print(
-            f"  [bold yellow][STATE][/bold yellow]  {verdict}  pushed={state.pushed_back} "
-            f"brush-off={state.brush_off_tried} moved={len(state.moved_by)} {state.temperature} hurt={state.hurt_count}"
-        )
-
     def llm_reply(
         self, turn_index: int, npc_raw: str, first_sentence_ms: Optional[int], interrupted: bool = False
     ) -> None:

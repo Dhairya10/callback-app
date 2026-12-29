@@ -22,8 +22,14 @@ voices:
     man_older: ashok_hi_character
 
 call:
-  wrap_up_after_seconds: 1200    # a private nudge to wrap up naturally. Never a cut-off
+  wrap_up_after_seconds: 1200    # one nudge to wrap up naturally. Never a cut-off
   reconnect_seconds: 20          # how long to wait if the player's connection drops
+
+turns:                           # knowing when the player has finished talking
+  smart_end_of_turn: true        # LiveKit Cloud listens for whether they sound finished
+  min_delay: 0.6                 # wait at least this long after they stop. Also used if LiveKit is busy
+  max_delay: 2.0                 # wait up to this long if they sound like they'll go on
+  finished_score: 0.12           # 0 to 1. Raise it if characters cut people off, lower it if replies lag
 
 silence:
   mic_check: 6                   # nothing heard at all since pickup

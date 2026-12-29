@@ -837,19 +837,28 @@ textarea:focus-visible {
   align-items: center;
 }
 
+/* The words always get their room. On a short screen it is the picture that shrinks. */
+.countdown-words {
+  position: relative;
+  flex: 1 0 208px;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 26px;
+}
+
 .countdown-portrait {
-  position: absolute;
-  left: 0;
-  bottom: 0;
   width: 100%;
-  aspect-ratio: 1;
+  flex: 0 1 390px;
+  min-height: 0;
   overflow: visible;
 }
 
 .countdown-label {
-  position: relative;
   max-width: 100%;
-  padding: 56px 20px 0;
+  padding: 0 20px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -860,10 +869,8 @@ textarea:focus-visible {
 }
 
 .countdown-digit {
-  position: relative;
-  padding-top: 54px;
   font-family: var(--serif);
-  font-size: 230px;
+  font-size: 120px;
   line-height: 0.8;
   letter-spacing: -0.03em;
   font-variant-numeric: lining-nums;
@@ -966,6 +973,25 @@ textarea:focus-visible {
   height: 120px;
 }
 
+/* Someone else?: green starts the call, then the same button turns into End */
+.call-toggle {
+  transition: background-color 400ms ease-out, color 400ms ease-out;
+}
+
+.call-toggle svg {
+  transform: rotate(135deg);
+  transition: transform 400ms ease-out;
+}
+
+.call-toggle.is-start {
+  background: var(--call-green);
+  color: var(--bg-canvas);
+}
+
+.call-toggle.is-start svg {
+  transform: none;
+}
+
 .end-btn {
   width: 72px;
   height: 72px;
@@ -1012,10 +1038,17 @@ textarea:focus-visible {
   }
 }
 
+@media (max-height: 620px) {
+  .create-call-text {
+    padding-top: 80px;
+  }
+}
+
 .create-call-status {
   margin-top: 20px;
-  font-size: 18px;
-  line-height: 26px;
+  text-wrap: balance;
+  font-size: 19px;
+  line-height: 28px;
   color: var(--text-secondary);
 }
 
@@ -1050,6 +1083,7 @@ textarea:focus-visible {
   height: calc(100% - 8px);
 }
 
+.create-call-back,
 .character-hero-back {
   position: absolute;
   left: 4px;
@@ -1445,8 +1479,9 @@ textarea:focus-visible {
 
 /* Tricks */
 .tricks-screen {
+  position: relative;
   height: var(--app-h, 100dvh);
-  overflow: hidden;
+  overflow: hidden auto;
   display: flex;
   flex-direction: column;
   background: var(--bg-canvas);
@@ -1485,12 +1520,17 @@ textarea:focus-visible {
 .tricks-stage {
   position: relative;
   margin-top: 24px;
-  flex: 1;
-  min-height: 0;
+  flex: 1 0 440px;
+  max-height: 616px; /* on a tall window, no taller than the video needs */
 }
 
 .tricks-stage-single {
   margin-top: 4px;
+  max-height: 680px;
+}
+
+.tricks-screen .trick-footer {
+  margin-top: auto;
 }
 
 .trick-peek {
@@ -1510,6 +1550,48 @@ textarea:focus-visible {
 
 .trick-peek-right {
   right: -296px;
+}
+
+/* Not much height, like a phone browser with its bars showing: give the video the room */
+@media (max-height: 820px) {
+  .tricks-title-wrap {
+    position: absolute;
+    top: 0;
+    left: 32px;
+    height: 56px;
+    display: flex;
+    align-items: center;
+  }
+
+  .tricks-title {
+    font-size: 28px;
+  }
+
+  .tricks-screen .tricks-stage {
+    margin-top: 4px;
+  }
+
+  .tricks-screen .trick-card-body {
+    padding: 12px 16px 14px;
+    gap: 4px;
+  }
+
+  .tricks-screen .trick-card-h2 {
+    font-size: 28px;
+  }
+
+  .tricks-screen .trick-card-desc {
+    font-size: 15px;
+    line-height: 20px;
+  }
+
+  .tricks-screen .tricks-dots {
+    padding-top: 12px;
+  }
+
+  .tricks-screen .trick-footer {
+    padding: 12px 20px 16px;
+  }
 }
 
 .trick-card {
@@ -1547,8 +1629,16 @@ textarea:focus-visible {
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  /* The words sit right at the edges of the video, so never crop it */
+  object-fit: contain;
   display: block;
+}
+
+/* Fills the space beside the video when the card is wider than it */
+.trick-media-fill {
+  object-fit: cover;
+  filter: blur(22px) brightness(0.55);
+  transform: scale(1.15);
 }
 
 .trick-card-body {

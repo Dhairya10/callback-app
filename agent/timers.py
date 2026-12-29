@@ -19,7 +19,7 @@ class CallTimers:
     """
     There is no time limit on a call. These only cover what the character can't notice alone:
       - nobody is there: mic check (6s), check-in (10s), second check (12s), goodbye (13s)
-      - 20 minutes in: sets `session.wrap_up_due`, which becomes a private note, never a cut-off
+      - 20 minutes in: sets `session.wrap_up_due`, which becomes one nudge to wrap up, never a cut-off
       - the connection dropped: waits 20s for the player to come back
     The silence steps start over whenever the player speaks.
     """

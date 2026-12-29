@@ -17,9 +17,9 @@ This specification is the complete engineering blueprint for updating **Callback
 | **Core Model** | **Topic-first missions:** 3 fixed backstories, WhatsApp chat lore, hardcoded numeric targets | **Character-first rehearsal room:** Each person is open to any topic fitting who they are; zero pre-call lore, zero locked secrets to unlock |
 | **Player Identity** | Pick fictional persona (**Aditi** or **Rohan**) in `sessionStorage` | **You are yourself:** `What’s your name?` (`<= 20` chars) + `Pick your avatar` (Woman `#2B4166` / Man `#4A3A66` / `Skip` `#33332F` initial), saved in `localStorage` & editable from `Home` |
 | **`Home` Screen** | WhatsApp Inbox (`Meera`, `Papa`, `Mr. Murthy`) → 4-bubble chat history | **Stacked Character Panels:** `Meera (HR)` `#3B4A5E` → `Papa` `#51435A` → `Rajesh (Boss)` `#564E49` + `64px` `#262624` **`Someone else?`** row + fixed `60px` `#45689E` Tricks bar. Saved custom characters (`#35525A`) sit newest-first at the top (`180px` panels). Subtitles describe **what the person is like**, never a topic |
-| **Create Your Own Character** | Not present | **Voice-Only LiveKit Intake Call (`#262624`):** No countdown/ringing; a dedicated warm, nameless friend voice speaks first (`"So, who do you want to talk about?"`). Screen shows **only the app's spoken line** + 5 white audio bars + red End (`2s` thinking pause wait, max 6 easy questions). Early End preserves even half-sentences → opens **`CreateReview`** (`#35525A` code-assigned avatar from **36 drawn SVGs**, editable via Pencil `CreateEdit`) |
+| **Create Your Own Character** | Not present | **Voice-Only LiveKit Intake Call (`#262624`):** A start screen with a green call button, then no countdown or ringing; a dedicated warm, nameless friend voice speaks first (`"So, who do you want to talk about?"`). Screen shows **only the app's spoken line** + 5 white audio bars + red End (`2s` thinking pause wait, max 6 easy questions). Early End preserves even half-sentences → opens **`CreateReview`** (`#35525A` code-assigned avatar from **36 drawn SVGs**, editable via Pencil `CreateEdit`) |
 | **Call Entry & Live Call** | Immediate mic prompt; static `listening` face; `[Chat]` + `[End]`; 10-min cutoff | **3s cancelable `Countdown` (`3 → 2 → 1`)** before mic prompt/ringtone; **live 6-expression avatar** (all **54 SVGs** drawn: 18 built-in + 36 custom) via `face_updated` RPC; **`End` is the only button**; **no time limit** |
-| **Gameplay & Earning `Green`** | `gemini-decision-2` 20-flag judge + `rules.py` 0–100 point math + `guard.py` rupee/% rewriter | **Unified Character Sheet** (`gpt-6.2-sol`): open Turn-1 question, distinct `what_moves_them` lever, 3 ambient `life_facts`, **realistic `authority_ceiling`**, and an **earned yes**: before every reply, Python decides whether a yes is allowed. They must have pushed back, tried their `polite_brush_off`, been genuinely moved by something, and not be cold (§4.1) |
+| **Gameplay & Earning `Green`** | `gemini-decision-2` 20-flag judge + `rules.py` 0–100 point math + `guard.py` rupee/% rewriter | **Unified Character Sheet** (`gpt-6.2-sol`): their own greeting, distinct `what_moves_them` lever, 3 ambient `life_facts`, and a **realistic `authority_ceiling`**. The character runs the conversation and decides for itself when it has been convinced (§3.2) |
 | **Result (`<= 40c`) & Thoughts** | Hardcoded numeric table & hang-up headlines (`"Papa hung up."`) | **Green** (*specific agreement within authority*), **Amber** (*polite brush-off, main thing still open, **or no ask made***), **Red** (*refused or caller caved*). The result always matches what was said on the call. AI writes `<= 40-char` headline in caller's own numbers/words; **never says who hung up**. Holds `#0A0A0A` `"Call ended · MM:SS"` until ready. Created characters also get **`"Not quite like {Name}? / Add more about her"`** on `Thoughts` |
 
 ### 1.1 Gameplay Decisions (Dec 28 review)
@@ -29,9 +29,11 @@ These win wherever the wireframe notes or [callback-v2-gameplay.md](./callback-v
 | Topic | Decision | Older wording it replaces |
 |---|---|---|
 | **Opening line** | `"So, who do you want to talk about?"` | `CreateOpen`, note `sc1` |
-| **Earning a yes** | Needs a pushback, a brush-off **and** at least one thing that really moved them. Repeating "please" never wins | `k1` lists only the first two |
+| **Who runs the call** | The character does. No steps, no private notes, no counts ([why](./conversation_flow_rca.md)). Code handles only silence, lost connections and one nudge at 20 minutes | The five beats in `k1`, `k2` |
+| **Greeting and language** | They write their own hello for each call, in English, then follow the language the caller uses | First lines in `g1` |
+| **Earning a yes** | They change their mind only when something really gets through to them, and that is their call. Repeating "please" shouldn't win. A brush-off is optional | `k1` |
 | **One bad line** | The first hurtful line makes them go cold, and it can be repaired. Hurting them again is a no | — |
-| **Result matches the call** | Whether a yes is allowed is decided **before** they speak. The result is never changed afterwards | — |
+| **Result matches the call** | It is judged from what was actually said, and never changed afterwards | — |
 | **Getting less than you asked** | Agreed to something specific = Green. Main thing still open = Amber. Accepting what you'd have got anyway = Red | "only a part" under Amber in `e1`, `k1` |
 | **When a call ends** | The character's LLM judges it in the moment. No minimum length, no fixed count of repeats | — |
 | **Short calls** | There is no 1-minute rule. `RESULT_SHORT` shows only when too little was said to judge | `e7`, `ResultShort` copy |
@@ -57,7 +59,7 @@ flowchart TD
 
   HOME -->|"Tap user avatar"| P_EDIT["PROFILE_EDIT\nHero portrait + Name + 3 radios"]
   HOME -->|"Tap bottom bar"| TRICKS["TRICKS_CAROUSEL (1-4)\n4 looping MP4s + Got it"]
-  HOME -->|"Tap Someone else? (no countdown)"| C_CALL["1. CREATE_CALL (#262624 Voice Only)\nApp speaks first: 'So, who do you want to talk about?'\nApp line + 5 white bars + red End"]
+  HOME -->|"Tap Someone else?"| C_CALL["1. CREATE_CALL (#262624 Voice Only)\nStart screen + green button, then the app speaks first: 'So, who do you want to talk about?'\nApp line + 5 white bars + red End"]
   C_CALL -->|"0 person words + End"| HOME
   C_CALL -->|"Wrap or early End"| C_REV["2. CREATE_REVIEW (What we captured)\nAuto-saved to localStorage · #35525A face\nCALL {NAME} · Save for later"]
   HOME -->|"Tap 3-dots on custom card"| C_DET["3. CREATE_DETAILS (Later)\nBack -> HOME · Pencil · CALL {NAME}"]
@@ -73,7 +75,7 @@ flowchart TD
   CALLING -->|"call_started RPC"| CALL["CALL (On the call)\nFirst name only · 00:00 count-up\nLive 6 faces · End -> END_SHEET"]
   CALL -->|"End confirmed / farewell"| PENDING["CALL_ENDED_PENDING\n#0A0A0A 'Call ended · MM:SS'"]
 
-  PENDING -->|"Too little said"| SHORT["RESULT_SHORT\nAmber #38280C\n'Nothing settled yet.'"]
+  PENDING -->|"Too little said"| SHORT["RESULT_SHORT\nBlack #0A0A0A\n'{Name} was just getting started.'"]
   PENDING -->|"Anything to judge"| RESULT["RESULT\nGreen / Amber (incl. No Ask) / Red\nAI <= 40-char outcome line"]
   RESULT -->|"Tap CTA"| WAIT["WAIT_REACT\nWhite ring + 3 waitFaces"]
   WAIT -->|"debrief_ready"| DEBRIEF["DEBRIEF (Thoughts)\nQuotes + 3-step thoughts\n+ Next time, try (Amber/Red)\n+ Not quite like {Name}? (Custom)"]
@@ -131,7 +133,7 @@ flowchart TD
        1. **`Meera (HR)`** (`#3B4A5E`) — `"Always nice, never says yes"` (`aria-label="Call Meera, your HR. Always nice, never says yes"`)
        2. **`Papa`** (`#51435A`) — `"Always worried, never admits it"` (`aria-label="Call Papa. Always worried, never admits it"`)
        3. **`Rajesh (Boss)`** (`#564E49`) — `"Everything is urgent"` (`aria-label="Call Rajesh, your boss. Everything is urgent"`)
-     - Directly beneath `Rajesh (Boss)`: **`64px`-high `#262624` `Someone else?` row** (`52×52` `#5C5C57` two-faces badge + `"Someone else?"` + `"Create your own character"` + right chevron) → opens `CREATE_CALL` immediately.
+     - Directly beneath `Rajesh (Boss)`: **`64px`-high `#262624` `Someone else?` row** (`52×52` `#5C5C57` two-faces badge + `"Someone else?"` + `"Create your own character"` + right chevron) → opens the `CREATE_CALL` start screen.
    - **State B — `1+` saved custom characters in `localStorage` (`HomeSaved.dc.html`):**
      - Scrollable list where **all character panels are `180px` high**:
        - User's saved custom characters first (**newest on top**, `#35525A` bg, `<= 32-char` AI character-first subtitle, + top-right `32×32` `rgba(10,10,10,0.55)` three-dots button `aria-label="Edit {Name}"` → `CREATE_DETAILS`),
@@ -144,7 +146,8 @@ flowchart TD
 ### 2.3 `Create Your Own Character` Screens (`CreateOpen`..`CreateEdit`, Notes `c1`–`c10`, `s2`, `sc1`)
 
 1. **`CREATE_CALL` (`CreateOpen`, `CreateLike`, `CreateAsk`, `CreateWrap` — Voice-Only LiveKit Session):**
-   - **Entry:** Tapping `Someone else?` skips `Countdown` and `Ringtone` completely—requests mic (`"Allow your mic to talk"`), mints `/api/token` with `mode: "create"`, connects to the LiveKit room, and **the app speaks first**: `"So, who do you want to talk about?"`
+   - **Start screen (`CreateStart`, Note `c0`):** Tapping `Someone else?` shows `"Tell us about them on a quick call."`, `"A few easy questions. It takes about a minute."`, a Back arrow and a green call button. Nothing connects and the mic isn't asked for until the green button is tapped. The button then turns red (`0.4s`) and becomes End. If connecting takes over a second, the small line says `"Calling…"`.
+   - **Entry:** The green button skips `Countdown` and `Ringtone` completely—requests mic (`"Allow your mic to talk"`), mints `/api/token` with `mode: "create"`, connects to the LiveKit room, and **the app speaks first**: `"So, who do you want to talk about?"`
    - **Layout (`#262624` background):**
      - Big `h1[aria-live="polite"]` (`Newsreader 64px` when `<= 28` chars, `52px` when longer): shows **word-for-word what the app is currently saying, in English letters** (updated via `creator_prompt` RPC). **Never** shows the player's own transcript or captured notes (`c1`, `s2`).
      - **5 white vertical equalizer bars (`#F2F2F0`, `6px` wide):** Driven at `60fps` by Web Audio `AnalyserNode` RMS energy across `max(localMicLevel, remoteAgentLevel)` so the bars animate cleanly whenever *either* the app or the player speaks.
@@ -191,12 +194,12 @@ flowchart TD
 
 1. **`COUNTDOWN` (`3 → 2 → 1`) → `CALLING` → `CALL` → `END_SHEET` → `CALL_ENDED_PENDING` (Notes `d0`–`d5`, `e1`):**
    - Identical across built-in and created characters (`d5` — only first name, neutral surface `#3B4A5E`/`#51435A`/`#564E49`/`#35525A`, face, and voice change).
-   - `COUNTDOWN` (`3 → 2 → 1`, `1s` digits, `0.3s` expand / `0.4s` shrink, visibility-pause, `CANCEL` / Back aborts before mic prompt).
+   - `COUNTDOWN` (`3 → 2 → 1`, `1s` digits, `120px` number, the words keep at least `208px`, the picture is at most `390px` tall and shrinks first on short screens, `0.3s` expand / `0.4s` shrink, visibility-pause, `CANCEL` / Back aborts before mic prompt).
    - `CALLING` (asks mic → `/api/token` `mode: "call"` → ringtone + pulsing white ring; `End` before pickup → `HOME` with no Result).
    - `CALL` (`00:00` count-up with no time limit, live `face_updated` RPC across all 6 expressions, single `#D93D42` `End` button opening `END_SHEET`: `"End the call?"` → `[KEEP TALKING]` | `[END]`).
    - `CALL_ENDED_PENDING` (holds `#0A0A0A` black with `"Call ended · MM:SS"` and no `End` button until `call_ended` RPC arrives).
 2. **`RESULT`, `RESULT_SHORT`, `WAIT_REACT`, `WAIT_FAILED`, `DEBRIEF` & `TRICKS` (Notes `e1`–`e9`, `d6`, `f1`–`f2`):**
-   - **`RESULT_SHORT` (too little was said to judge, whatever the length):** Always Amber `#38280C`, `"Nothing settled yet."`, `"Say a little more next time to see what {Name} was thinking."` *(proposed copy, replaces the one-minute line)*, **`CALL AGAIN`** (`#F2F2F0` solid) | **`HOME`** (outline). A clear yes or no always gets the full `RESULT`, even after 40 seconds.
+   - **`RESULT_SHORT` (too little was said to judge, whatever the length):** Black `#0A0A0A` background, `"{Name} was just getting started."`, `"Say a little more next time to see what {Name} was thinking."` *(proposed copy, replaces the one-minute line)*, **`CALL AGAIN`** (`#F2F2F0` solid) | **`HOME`** (outline). A clear yes or no always gets the full `RESULT`, even after 40 seconds.
    - **`RESULT` (every other call):** `#0F2E26` / `#38280C` / `#3A1214` bg + `"Call ended · MM:SS"` + `180×180` face + `<= 40-char` headline + `"SEE WHAT {NAME} WAS THINKING"`.
    - **`DEBRIEF` (`Thoughts`):**
      - Header (`What {Name} was thinking`) + `1–3` chronological moments (quote with green highlight / amber underline / red underline + screen-reader `(worked) ` / `(missed) ` / `(hurt) ` + 3 escalating italic thoughts `18px → 21px → 26px`).
@@ -230,11 +233,11 @@ flowchart LR
   end
 
   subgraph ModeB["Mode B: Rehearsal Call Pipeline (agent/main.py)"]
-    CB["Saaras v4 STT -> gpt-6.2-sol -> Bulbul v4 Flash TTS\nOpen question greeting · Distinct what_moves_them + 3 life_facts\nBefore each reply: is a yes allowed yet?\nLLM decides when to wrap up · Authority ceiling · NOT TOO NICE"]
+    CB["Saaras v4 STT -> gpt-6.2-sol -> Bulbul v4 Flash TTS\nOwn greeting · Distinct what_moves_them + 3 life_facts\nNo script: the character runs the call\nLLM decides when to agree and when to wrap up · Authority ceiling · NOT TOO NICE"]
   end
 
   subgraph Layer1["Layer 1: Per-Turn Micro-Evaluator (thought.py)"]
-    L1["heard -> means -> decided + mood (6 faces) + impact\nUpdates call state: pushed back, brush-off, moved, cold\nSarvam /transliterate + live face_updated RPC"]
+    L1["heard -> means -> decided + mood (6 faces) + impact\nUpdates call state for the result and debrief only\nSarvam /transliterate + live face_updated RPC"]
   end
 
   subgraph EndEval["End-of-Call Parallel Evaluation"]
@@ -247,7 +250,6 @@ flowchart LR
   CALL_UI <--> ModeB
   ModeB -.-> Layer1
   Layer1 -.->|"face_updated RPC"| CALL_UI
-  Layer1 -.->|"yes allowed / not yet"| ModeB
   ModeB --> L2 & L3
   L2 -->|"call_ended RPC"| OUT_UI
   L3 -->|"debrief_ready RPC / :8082"| OUT_UI
@@ -261,22 +263,22 @@ flowchart LR
 
 1. **Voice & Audio Setup:**
    - Uses one dedicated warm, curious `bulbul:v4-flash` speaker reserved **exclusively** for the Creator friend (never assigned to Meera, Papa, Rajesh, or any of the 6 created-character faces).
-   - Configures longer thinking-pause endpointing (`endpointing={"mode": "fixed", "min_delay": 2.0, "max_delay": 3.5}` + `CreatorTimers`: `8s` silence → speaks `"Take your time."`; `20s` additional silence → auto-wraps with what was captured).
+   - Configures longer thinking-pause endpointing (`endpointing={"mode": "fixed", "min_delay": 2.0, "max_delay": 3.5}` + silence steps: `8s` silence → speaks `"Take your time."`; `20s` additional silence → auto-wraps with what was captured).
    - Before every TTS utterance, converts any Devanagari words to clean English letters via `transliterate_to_roman()` and sends `perform_rpc("creator_prompt", {"text": english_letters_line})` so the browser's `Newsreader` `h1` matches what the app is saying word-for-word.
 
 2. **Creator Interview Prompt Rules (`c10`, `c2`, `c3`, `sc1`):**
    - **Fixed opening line:** `"So, who do you want to talk about?"`
-   - **4 target slots, in order** (skip anything already answered; 1 brief reaction + 1 short question per turn; never 2 questions at once; mirror the player's English/Hindi mix):
+   - **4 things to learn, in any order** (a chat, not a form: follow up on what they just said first, never "Got it", never 2 questions at once; mirror the player's English/Hindi mix):
      1. **Name:** what you call them (*must-have*; if player says `"my boss"`, ask `"What do you call them?"`; if still none, move on without a name).
      2. **Who:** who they are to you (*must-have*).
-     3. **What they're like:** friendly, strict, busy, anything (`"I don't know"` → `"No problem."` and move on; if vague like `"strict"`, ask **at most one** easy follow-up `"Strict how?"`, then move on).
+     3. **What they're like:** friendly, strict, busy, anything (`"I don't know"` → `"No problem."` and move on; if vague like `"strict"`, follow up, like `"Strict how?"`).
      4. **How they talk:** loud/quiet, jokes/blunt, stock phrases they always repeat (`"yaar"`, `"next week pakka"`, `"hmm"`).
    - **Hard `NEVER ASK` prohibitions:**
      - Never ask what the player wants from the call (if they bring up their ask/goal, say `"Save that for the call with {her/him/them}."` and steer back to the person).
      - Never ask `"man or woman?"` (use `"she"`/`"he"` only if stated or unambiguous from the name; otherwise use their name or `"they"`).
      - Never ask how they react in hard talks, how they get out of things, why they act that way, or what happened last time (unless the player volunteers a story on their own).
    - **Completion & Safety:**
-     - Once `{name, who, and 2–3 specific details}` are known, ask **once**: `"Got it. Anything else about {Name}?"` → take the answer, say **`"Okay, here’s what I’ve got."`**, and invoke `@function_tool` `complete_intake()`.
+     - Once `{name, who, and 2–3 specific details}` are known, ask **once in the whole call** if there is anything else, in its own words → take the answer, say **`"Okay, here’s what I’ve got."`**, and invoke `@function_tool` `complete_intake()`.
      - Hard ceiling of **6 questions maximum**—after 6 questions, wrap up immediately with `"Okay, here’s what I’ve got."`
      - **Content refusal (`c3`):** If the subject isn't a person you could have a hard talk with, or is abusive/sexual, invoke `reject_subject()` to politely decline and ask if there is someone else.
 
@@ -288,7 +290,7 @@ flowchart LR
      2. **`name`** (`"Neha"`, or role `"Teammate"` if unnamed, or `"No name yet"`), **`role_label`** (`"Teammate"` for `Home` contact title `"Neha (Teammate)"`), and **`home_line`** (`<= 32` chars, what they're like, never a topic: `"Loves a joke, takes the credit"`).
      3. **`gender`** (`"woman" | "man" | "unclear"`, inferred strictly in order: (a) pronouns/kinship/Hindi verb endings like `"bolti hai"` / `"bolta hai"`, (b) unambiguous name; **never** from role alone like `"my boss"` and **never** from the player's voice) and **`age`** (`"young" | "middle-aged" | "older" | "unclear"` — **only** if explicitly stated like `"grandfather"` or `"fresh out of college"`, else `"unclear"`).
      4. **`hidden_sheet`** (working from **both** `description` and the full intake conversation, enforcing **`NOT TOO NICE`** so the person is never easier than described):
-        - `opening_line` (open question inviting caller to explain, giving nothing away)
+        - `how_they_talk` and `sample_lines` (4–5 short lines, style only; characters saved before Dec 28 don't have these until they are edited or created again)
         - `when_brought_up` (what they do first when an issue is raised, e.g., laughs it off)
         - `when_pushed` (what they do when pressed, e.g., acts slightly hurt and says `"we're one team"`)
         - `worry_underneath`
@@ -314,12 +316,13 @@ flowchart LR
 
 ### 3.2 Mode B — Rehearsal Call Gameplay & The 3 Built-In Character Sheets (Notes `k1`–`k7`, `g1`)
 
-Every rehearsal call—whether with **Meera**, **Papa**, **Rajesh**, or a **created character**—follows the exact same 5-beat arc (`k1`, `k2`):
-1. Character picks up with an **open question** (never guessing why you called).
-2. Caller explains → character accepts caller's facts as true (even overriding draft `life_facts` if shared history conflicts per `k2`!) and asks **one** real grounding question.
-3. Character **pushes back** in their own distinct style.
-4. Character deploys their **signature `polite_brush_off`** (the core trap!), within their first few replies, so a good player is never stuck waiting for it.
-5. Caller either catches the brush-off, hits `what_moves_them`, and pins down a specific commitment within `authority_ceiling` (`Green`), or lets it slide (`Amber`).
+Every rehearsal call is an ordinary phone call. The prompt ([agent/config.py](../agent/config.py)) says who they are and how people talk on the phone. There are **no steps, stages, turn counts or private notes**; the reasons are in [conversation_flow_rca.md](./conversation_flow_rca.md).
+- **Greeting:** written by the character while the phone is still ringing. It writes five and code picks one, so calls don't all start the same. After `3s` it falls back to `"Hello?"`.
+- **Before the topic is known:** they don't guess, object or bring up problems. The caller decides how much small talk there is.
+- **After it is raised:** they take it in first, then raise one concern at a time. Dodging with their `polite_brush_off` is natural for them, but not required.
+- **What would change their mind stays private**, unless the caller asks them directly.
+- **They accept the caller's facts as true** (even over draft `life_facts`, per `k2`).
+- **Length:** most replies are a few words or one simple sentence. Nothing in code cuts them short.
 
 #### Locked Built-In Character Sheets (`k3`, `k4`, `k5`, `g1`)
 
@@ -328,35 +331,34 @@ Every rehearsal call—whether with **Meera**, **Papa**, **Rajesh**, or a **crea
 | **`Home` Contact & Line** | **`Meera (HR)`** (`#3B4A5E`)<br>`Always nice, never says yes` | **`Papa`** (`#51435A`)<br>`Always worried, never admits it` | **`Rajesh (Boss)`** (`#564E49`)<br>`Everything is urgent` |
 | **Archetype** | A yes from someone who follows policy | Family backing your decision | Saying no to someone with power over you |
 | **Topics You Might Bring** | Raise, promotion, leave, notice period, policy exception | New job, new city, marriage, sabbatical, career switch | Weekend calls, deadlines, too much work, scope creep |
-| **First Line (`g1`)** | `"Hi {name}, what’s on your mind?"` | `"Haan {name}, bolo. Kuch zaroori baat karni thi?"` | `"Hi {name}, I have a few minutes between meetings. What did you want to talk about?"` |
+| **First Reaction** | Listens, in no hurry to give a view | It worries him, and that shows before he says why | Agrees quickly in general, only half listening |
 | **Worry Underneath** | Looking naive in front of her boss | Seeing you struggle with nothing to fall back on | Work slipping without warning, and him having to explain it to his own boss |
 | **What Moves Them *(Unique Win Key)*** | **Proof she can take to her boss** *(empathy alone fails)* | **Feeling heard first, *then* a plan** *(logic/numbers first fails)* | **Clear trade-offs, and staying firm** *(blame or pleading fails)* |
 | **What Shuts Them Down** *(first time: cold; again: a no)* | Comparing yourself to coworkers, sudden threats to quit | Being told he won’t understand (`"Aap nahi samjhoge"`) | Blame, or refusing work with no alternative |
-| **Polite Brush-Off (`Amber` Trap)** | `"Let’s revisit this next quarter."` | `"Abhi ruk jao. Kuch mahine baad baat karte hain."` | `"I’ll try."` |
+| **Polite Brush-Off (`Amber` Trap)** | `"Let’s revisit this next quarter."` | `"Wait for now, beta. We’ll talk in a few months."` | `"I’ll try."` |
 | **Can Agree To (`authority_ceiling`)** | Taking your case to her boss, **with your number and a date** (cannot approve an exception alone; normal policy leave she can) | His support, or a fixed time window to try it | A clear working rule, a new date, or one task less |
 | **Draft `life_facts` *(Color Only; Caller Wins on Shared Life; edit them in [`agent/life_facts.yaml`](../agent/life_facts.yaml), which wins over this table)*** | • Eight years in HR.<br>• Her boss turned down the last exception she asked for, because she had no proof.<br>• Her own promotion came a year late. | • Thirty years in the same company.<br>• Once said no to a job in another city, and still thinks about it.<br>• Walks every morning with two old friends. | • Manager for five years, with a team of nine.<br>• His own boss asks him for an update every morning.<br>• Used to do your job, and worked every weekend himself. |
 | **Voice (`bulbul:v4-flash`)** | `simran_enhi_customer` | `ratan_hi_customer_expressive` | `dev_en_conversational` |
 
 #### When They Go Cold, and How to Repair It
-- **First hurtful line** (`what_shuts_them_down`): they go cold and show it out loud, like Meera's *"Okay. No exceptions."* No yes is possible while they are cold.
+- **First hurtful line** (`what_shuts_them_down`): they go cold and let it show, in their own words.
 - **Repair:** owning it, or saying something that really moves them. In `DebriefRaise`, *"What would your boss need to hear?"* repairs *"But others here earn more"* without an apology. A bare "sorry" repairs, but does not count as something that moved them.
 - **Hurting them again**, repaired or not: they say no and wrap up.
 - **Abuse:** they end the call at once.
 - **Call ends while they are cold and have said no:** Red, as in `DebriefPapa`.
 
 #### How Calls End (the character's LLM decides)
-The character decides when the conversation is over, the way a person would, then says a short goodbye and calls `end_call`. These are prompt guidance, **not counters or timers**:
-- **Agreed:** they confirm it, leave room for one more thing, then say bye.
-- **Refused:** they said a clear no and nothing new is coming.
-- **Brush-off accepted:** a bare "okay" is not acceptance. They check once (*"So, next quarter then?"*), which is also the player's last chance to pin them down.
-- **Going in circles:** the same ask about three times with nothing new. Staying firm with Rajesh is not going in circles if a clear trade-off is on the table.
-- **Off topic:** steer back once. If it continues, end politely (`k2`).
-- **The player says bye.**
+The character decides when the conversation is over, the way a person would, then says a short goodbye and calls `end_call`. The prompt says only this: wrap up when the conversation feels done or is going round in circles, never because of a pause, and hang up at once if they are abused.
+Two technical safeguards stay in code, because nobody may be there: the existing silence steps (check-in, second check-in, goodbye after about `35s`), and one nudge to wrap up naturally at 20 minutes. It is the only thing code ever tells them during a call.
 
-Two technical safeguards stay in code, because nobody may be there: the existing silence steps (check-in, second check-in, goodbye after about `35s`), and at 20 minutes a private note asking the character to wrap up naturally.
+#### Knowing When the Player Has Finished
+LiveKit's cloud end-of-turn detector listens for whether the player *sounds* finished, so a pause to think isn't answered (`turns:` in [`agent/settings.yaml`](../agent/settings.yaml)). Finished: reply after `0.6s`. Not finished: wait up to `2s`.
+- **Our own cut-off (`finished_score: 0.12`):** LiveKit's cut-off for Hindi is 0.63, which made most finished Hinglish lines wait too. Chosen from 66 synthetic clips, so tune it by ear.
+- **Limits:** 7,500 checks a month are free, and there is also a per-minute limit. When either is hit, that call just uses the `0.6s` pause.
+- **The local backup model is off:** it needs over 300 MB, and the server has 512 MB.
 
 #### Speech, Language, 3-Way Player Gender & Configurable Per-Avatar Voice Map
-- **Natural Speech (`k2`):** Zero forced catchphrases or caricatured accents; sparse caller-name use; dynamic `sarvam.TTS` switching (`en-IN` default for English digit pronunciation ↔ `hi-IN` only when Devanagari is present).
+- **Natural Speech (`k2`):** Zero forced catchphrases or caricatured accents; sparse caller-name use; dynamic `sarvam.TTS` switching (`en-IN` default for English digit pronunciation ↔ `hi-IN` when most of the words in a reply are Hindi).
 - **3-Way Player Gender Rule (resolving Note `b2b`'s `Skip`):** `woman` → feminine Hindi verbs (`रही हो`); `man` → masculine (`रहे हो`); `none` (`Skip`) → polite gender-neutral Hindi phrasing (`आप` constructions & infinitives, zero guessed `रहा/रही` singular participles unless caller self-identifies in speech).
 - **Configurable Per-Avatar Voice Map in [`agent/settings.yaml`](../agent/settings.yaml):**
   Maintain an explicit 10-slot voice map in `agent/settings.yaml` using placeholder `bulbul:v4-flash` speaker IDs initially so every built-in character, the dedicated Creator friend, and each of the 6 created-character avatars can be hand-tuned solely in YAML config:
@@ -387,18 +389,14 @@ Two technical safeguards stay in code, because nobody may be there: the existing
 
 ## 4. The 3-Layer Evaluation Architecture (`agent/thought.py`, `agent/evaluation.py`, `agent/debrief.py`)
 
-### 4.1 Call State: Decide Before They Speak (`agent/main.py`, Note `k1`)
-A tool that rejects a yes is too late, because the line is already being spoken. In one v1 test call the deal was rejected while the character said *"let’s keep it at ₹1,60,000… See you Sunday, bye."* So there is no `record_stance_shift` tool. `end_call` is the only tool the character has.
+### 4.1 Call State: What Has Happened So Far (`agent/session.py`)
+**Nothing here steers the character.** It feeds the live face, thoughts, result fallback and debrief. The earlier check on whether a yes was allowed is gone: it was only ever an instruction, never a guard, and it kept reminding them of a negotiation.
 
-1. **Background, after each reply:** Layer 1 updates `session.state`: `pushed_back`, `brush_off_tried`, `moved_by` (what really moved them), `temperature` (`warm` | `cold`), `hurt_count`, `main_ask`, and `agreed` / `refused` in their own words.
-2. **Before each reply:** Python works out `yes_allowed = pushed_back and brush_off_tried and moved_by and temperature == "warm"`, all from **earlier** replies, and adds a private note for that turn:
-   - *Not allowed:* "You can't agree yet", plus what is missing, for example "you haven't tried your brush-off".
-   - *Allowed:* "You may agree if they ask for something specific that you can really give, unless what they just said hurts you" (`authority_ceiling`).
-   - *Already hurt once:* "If they do it again, say no and wrap up."
-3. **If the background check is late, the answer is "not yet".** In the v1 test calls it took 1.7s at the median and was ready before the next turn 123 times out of 140.
-4. **"Earlier" means before the character's last reply, not an earlier STT turn.** Speech recognition sometimes splits one sentence into two turns. Player turns with no reply between them count as one.
-5. **If a yes slips out too early, it stands.** Log it, fix the prompt, never correct it on the result screen.
-6. **Record what was heard.** Save replies from LiveKit's `conversation_item_added` event, which holds only the part that was played when the player talks over someone. Today `tts_node` saves nothing if a reply is cut off, so an interrupted yes would be lost.
+1. **After each reply,** Layer 1 updates `session.state`: `pushed_back`, `brush_off_tried`, `moved_by`, `temperature` (`warm` | `cold`), `hurt_count`, `main_ask`, and `agreed` / `refused` in their own words.
+2. **A yes always stands.** If characters give in too easily, fix that character's instructions, not the code.
+3. **`end_call` is the only tool.** A tool that rejects a yes would be too late, because the line is already being spoken.
+4. **Split sentences count as one turn.** Player turns with no reply between them are joined.
+5. **Record what was heard.** Replies are saved from LiveKit's `conversation_item_added` event, which holds only the part that was played when the player talks over someone.
 
 ### 4.2 Layer 1 — Async Per-Turn Micro-Evaluator & Live 6-Face RPC (`agent/thought.py`)
 Runs in background after each reply (`0ms` voice latency). It is the **only** source for faces, marks and the call state in §4.1, so they can't disagree:
@@ -468,10 +466,10 @@ One LLM call (`gpt-6.3-astra`, running alongside `debrief.py` during the `#0A0A0
 ## 6. File-by-File Implementation Plan & Verification Matrix
 
 ### 6.1 Python Voice Worker (`agent/`)
-1. **`agent/scenarios/meera.yaml`, `papa.yaml`, `rajesh.yaml` *(retiring `raise.yaml` & `deposit.yaml`)*:** Encode the exact `k3`, `k4`, `k5` character sheets, `g1` first lines, brush-offs, and authority ceilings. The draft `life_facts` live on their own in `agent/life_facts.yaml`, so they can be edited without touching anything else.
-2. **`agent/creator.py` *(New)*:** `CreatorVoiceAgent` (`2.0s` endpointing, `8s`/`28s` silence timers, `creator_prompt` RPC, 4-slot easy question prompt with `NEVER ASK` rules & 6-question cap, interim STT capture on early `End`, `gpt-6.3-astra` single-call synthesizer, deterministic `pick_avatar_face()`, AES-256-GCM `sealedSheet` crypto, and `:8082/characters/resynthesize` handler).
+1. **`agent/scenarios/meera.yaml`, `papa.yaml`, `rajesh.yaml` *(retiring `raise.yaml` & `deposit.yaml`)*:** Encode the `k3`, `k4`, `k5` character sheets: first reactions, sample lines, brush-offs, and authority ceilings. The draft `life_facts` live on their own in `agent/life_facts.yaml`, so they can be edited without touching anything else.
+2. **`agent/creator.py` *(New)*:** `CreatorVoiceAgent` (`2.0s` endpointing, `8s`/`28s` silence timers, `creator_prompt` RPC, easy question prompt with `NEVER ASK` rules & 6-question cap, interim STT capture on early `End`, `gpt-6.3-astra` single-call synthesizer, deterministic `pick_avatar_face()`, AES-256-GCM `sealedSheet` crypto, and `:8082/characters/resynthesize` handler).
 3. **[agent/config.py](../agent/config.py) & [agent/settings.yaml](../agent/settings.yaml):** Unified `CharacterSheet` loader (built-in YAML or decrypted `sealedSheet`), 3-way Hindi gender grammar (`woman`, `man`, `none`), and the 10-slot per-avatar `voices:` config map (`creator`, `meera`, `papa`, `rajesh`, and `avatars.{woman_young..man_older}` initialized with working placeholder speaker IDs for manual YAML selection).
-4. **`agent/evaluation.py` *(New)*, [agent/thought.py](../agent/thought.py), [agent/debrief.py](../agent/debrief.py), [agent/main.py](../agent/main.py):** Mode router (`mode == "create"` vs `"call"`), call state and the before-each-reply note (§4.1), `end_call` as the only tool, replies saved from `conversation_item_added`, live `face_updated` RPC, parallel Layer 2 + Layer 3 evaluation, retirement of `judge.py` / `rules.py`, and removal of the 10-min cut-off and of `min_debrief_seconds` / `minDebriefSec` everywhere (`config.py`, `settings.yaml`, `store.py`, `useCallSession.ts`, `OutcomeFlow.tsx`, `scenarios.ts`). Keep the text helpers in `guard.py` (`clean_roman_text`, `fallback_romanize`, `has_devanagari`), which `thought.py` and `debrief.py` use; its offer rewriting goes. Update `trace.py`, `tools/inspector.py` and the v1 tests that import retired code.
+4. **`agent/evaluation.py` *(New)*, [agent/thought.py](../agent/thought.py), [agent/debrief.py](../agent/debrief.py), [agent/main.py](../agent/main.py):** Mode router (`mode == "create"` vs `"call"`), call state (§4.1), `end_call` as the only tool, replies saved from `conversation_item_added`, live `face_updated` RPC, parallel Layer 2 + Layer 3 evaluation, retirement of `judge.py` / `rules.py`, and removal of the 10-min cut-off and of `min_debrief_seconds` / `minDebriefSec` everywhere (`config.py`, `settings.yaml`, `store.py`, `useCallSession.ts`, `OutcomeFlow.tsx`, `scenarios.ts`). Keep the text helpers in `guard.py` (`clean_roman_text`, `fallback_romanize`, `has_devanagari`), which `thought.py` and `debrief.py` use; its offer rewriting goes. Update `trace.py`, `tools/inspector.py` and the v1 tests that import retired code.
 
 ### 6.2 Next.js Frontend (`web/`)
 1. **[web/components/CharacterAvatar.tsx](../web/components/CharacterAvatar.tsx):** Extract all **54 drawn expression SVGs** (`Meera`, `Papa`, `Rajesh` + 6 created-character faces on `#35525A`) + `PlayerAvatar` (`Woman`, `Man`, `Initial`) + `SomeoneElseBadge` (two overlapping faces on `#5C5C57`).
@@ -480,7 +478,7 @@ One LLM call (`gpt-6.3-astra`, running alongside `debrief.py` during the `#0A0A0
 
 ### 6.3 Automated Tests & 3×3 Multi-Topic Acceptance Suite (`tests/` & `scripts/`)
 - **`tests/test_creator.py`:** Deterministic `pick_avatar_face()` matrix (`gender` × `age` × `used_face_ids` skip logic), `<= 32c` `home_line` check, early-End partial-utterance preservation, 0-word empty abort, `sealedSheet` AES-256-GCM roundtrip, and `CreateEdit`: name or avatar change makes no LLM call, a text change leaves unaffected fields identical, deleted text does not come back.
-- **`tests/test_stance_and_eval.py`:** `yes_allowed` truth table (each condition missing in turn; late background check = not yet; split STT turns count as one), cold → repaired → cold again = no, "sorry" alone never counts as moved, color never changed after the call, interrupted reply saved as heard, `too_little` only without a clear yes or no, `no_ask` headline, 20% → 15% Green / main thing open Amber / 5% default Red, Meera authority wording, `FORBIDDEN_HANGUP_RE`, `6s` fallback, and `<= 40c` Roman headline check.
+- **`tests/test_stance_and_eval.py`:** no script or private note in the prompt, greeting never guesses the topic, split STT turns count as one, cold → repaired → cold again, "sorry" alone never counts as moved, color never changed after the call, interrupted reply saved as heard, `too_little` only without a clear yes or no, `no_ask` headline, 20% → 15% Green / main thing open Amber / 5% default Red, Meera authority wording, `FORBIDDEN_HANGUP_RE`, `6s` fallback, and `<= 40c` Roman headline check.
 - **`scripts/eval_v2_characters.py` (3×3 Multi-Topic Litmus Test):** Automated multi-turn simulations across 3 distinct topics per built-in character (*Meera: raise / promotion / leave*; *Papa: new job / new city / marriage*; *Rajesh: weekend calls / deadline / workload*) + created character (*Neha: credit-stealing teammate*).
 
 ---

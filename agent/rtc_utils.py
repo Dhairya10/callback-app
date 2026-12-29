@@ -8,11 +8,11 @@ import re
 from typing import Any, AsyncIterable, Dict, Optional, Tuple
 
 from livekit import rtc
+from livekit.agents import inference
 from livekit.plugins import openai as lk_openai
 from livekit.plugins import sarvam
 
 from .config import Settings
-from .guard import has_devanagari
 
 logger = logging.getLogger("callback.rtc")
 
@@ -97,6 +97,35 @@ def build_stt(settings: Settings) -> Any:
     )
 
 
+def build_turn_taking(settings: Settings) -> Dict[str, Any]:
+    """
+    Let people finish. LiveKit Cloud listens for whether they sound done, so a pause to think isn't
+    taken as the end. Its local copy needs over 300 MB, too much for our server, so if the cloud can't
+    be reached a turn simply ends after `min_delay`.
+    """
+    turns = settings.turns
+    detector: Any = None
+    if turns.smart_end_of_turn:
+        try:
+            detector = inference.TurnDetector(
+                version="v1",
+                local_fallback=False,
+                # LiveKit's own cut-off for Hindi is 0.63, which made finished Hinglish lines wait too.
+                unlikely_threshold=turns.finished_score,
+            )
+        except ValueError as exc:
+            logger.warning("No end-of-turn detector: %s", exc)
+    return {
+        "vad": inference.VAD() if detector else None,  # the detector needs one
+        "turn_handling": {
+            "turn_detection": detector or "stt",
+            "endpointing": {"mode": "fixed", "min_delay": turns.min_delay, "max_delay": turns.max_delay},
+            "interruption": {"mode": "vad", "min_words": 2},
+            "preemptive_generation": {"enabled": False},
+        },
+    }
+
+
 def build_llm(settings: Settings) -> Any:
     return lk_openai.responses.LLM(
         model=settings.character.model,
@@ -105,10 +134,16 @@ def build_llm(settings: Settings) -> Any:
     )
 
 
+def mostly_hindi(text: str) -> bool:
+    hindi = len(re.findall(r"[\u0900-\u097F]+", text or ""))
+    english = len(re.findall(r"[A-Za-z][A-Za-z'’]*", text or ""))
+    return hindi > 0 and hindi >= english
+
+
 class Voice:
     """
     The Sarvam voice. Starts in Indian English, so digits are read in English, and moves to Hindi
-    only for text that has Hindi script in it.
+    when a reply is mostly in Hindi. One "अच्छा" isn't a switch.
     """
 
     def __init__(self, settings: Settings, speaker: str) -> None:
@@ -124,7 +159,7 @@ class Voice:
         )
 
     def match_language(self, text: str) -> None:
-        want = "hi-IN" if has_devanagari(text) else "en-IN"
+        want = "hi-IN" if mostly_hindi(text) else "en-IN"
         if want == self.lang:
             return
         try:
@@ -150,19 +185,21 @@ def parse_metadata(raw: Optional[str]) -> Dict[str, Any]:
         return {}
 
 
+MIN_WORDS_FOR_LANGUAGE = 5
 SENTENCE_END_RE = re.compile(r"(?<=[.?!।])\s+")
 
 
 async def hold_first_sentence(text: AsyncIterable[str]) -> Tuple[str, AsyncIterable[str]]:
     """
     Read the first sentence, then hand back everything. The voice copies its settings when it starts
-    speaking, so the language has to be right before the first word, not after.
+    speaking, so the language has to be right before the first word, not after. A very short start,
+    like "अच्छा?", says little about the language, so read on until there are a few words.
     """
     it = text.__aiter__()
     first = ""
     async for chunk in it:
         first += chunk or ""
-        if len(SENTENCE_END_RE.split(first, maxsplit=1)) > 1:
+        if len(SENTENCE_END_RE.split(first, maxsplit=1)) > 1 and len(first.split()) >= MIN_WORDS_FOR_LANGUAGE:
             break
 
     async def everything() -> AsyncIterable[str]:

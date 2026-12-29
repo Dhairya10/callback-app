@@ -114,6 +114,7 @@ export function TricksScreen({
 
         <article className={`trick-card ${isSingle ? "trick-card-single" : "trick-card-carousel"}`}>
           <div className="trick-media-box">
+            <img src={trick.posterSrc} alt="" className="trick-media-layer trick-media-fill" />
             <img
               src={trick.posterSrc}
               alt=""

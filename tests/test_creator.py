@@ -20,7 +20,7 @@ from agent.store import SessionStore, route_public_get
 
 from .helpers import SID, says
 
-HIDDEN = {k: f"value for {k}" for k in HIDDEN_TEXT_FIELDS} | {"life_facts": ["a", "b", "c"]}
+HIDDEN = {k: f"value for {k}" for k in HIDDEN_TEXT_FIELDS} | {"sample_lines": ["Haan?", "Arre."], "life_facts": ["a", "b", "c"]}
 INTAKE = [
     {"who": "app", "text": creator.OPENING_LINE},
     {"who": "you", "text": "Neha, she's on my team. She laughs things off and says yaar a lot"},
@@ -169,6 +169,31 @@ async def test_ending_mid_sentence_keeps_the_half_sentence(settings, tmp_path):
     assert agent._full_intake() == []
 
 
+@pytest.mark.asyncio
+async def test_anything_else_is_never_asked_twice(settings, tmp_path):
+    from types import SimpleNamespace
+
+    from livekit.agents.llm import ChatContext
+
+    agent = make_agent(settings, tmp_path)
+
+    async def note_after(app_line, said):
+        agent.intake.append({"who": "app", "text": app_line})
+        agent.questions_asked += "?" in app_line
+        agent.asked_anything_else |= bool(creator.ANYTHING_ELSE_RE.search(app_line))
+        ctx = ChatContext.empty()
+        await agent.on_user_turn_completed(ctx, SimpleNamespace(text_content=said))
+        return [i.text_content for i in ctx.items]
+
+    assert await note_after("So, who is it?", "Abhishek") == []
+    assert await note_after("Who's he to you?", "My flatmate") == []
+    agent.questions_asked = 4
+    assert "last question" in (await note_after("Dramatic how?", "He shouts"))[0]
+    agent.questions_asked = 3
+    for line in ("Anything else about Abhishek?", "Ha, okay."):
+        assert await note_after(line, "No, that's it.") == [creator.ALREADY_ASKED_NOTE]
+
+
 # -- editing ----------------------------------------------------------------
 
 
@@ -216,6 +241,18 @@ async def test_sheet_sealed_with_an_old_key_is_written_again(settings):
     assert open_sheet(out["sealedSheet"]) == HIDDEN
 
 
+@pytest.mark.asyncio
+async def test_a_sheet_from_before_talking_styles_still_works(settings):
+    old = {k: v for k, v in HIDDEN.items() if k not in ("how_they_talk", "sample_lines")} | {"opening_line": "Hey?"}
+    custom = {"id": "custom_1", "name": "Abhishek", "faceId": "man_young", "description": "Dramatic."}
+    text = build_character_system_prompt(custom_character_sheet(custom, old), PlayerProfile("Priya", "none"))
+    assert "Dramatic." in text and "Hey?" not in text and "for style only" not in text
+    llm = says({"changed": {"how_they_talk": "Loud.", "sample_lines": ["Bro!"]}, "home_line": None})
+    out = await creator.resynthesize_character(settings, edit(sealedSheet=seal_sheet(old)), caller=llm)
+    new = custom_character_sheet(custom, open_sheet(out["sealedSheet"]))
+    assert (new.how_they_talk, new.sample_lines) == ("Loud.", ["Bro!"])
+
+
 # -- on the call ------------------------------------------------------------
 
 
@@ -242,5 +279,6 @@ def test_every_voice_works_and_the_friend_has_their_own(settings):
 
 def test_interview_rules_are_in_the_prompt(settings):
     text = creator.creator_instructions(PlayerProfile("Priya", "woman"), settings.creator.max_questions)
+    assert "Got it. Anything" not in text and "in this order" not in text
     for must in (creator.OPENING_LINE, "Save that for the call with", "at most 6 questions", "Whether it is a man or a woman"):
         assert must in text

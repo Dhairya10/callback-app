@@ -22,7 +22,6 @@ COLOR_FOR_OUTCOME = {
     "no_deal": "red",
 }
 NO_ASK_HEADLINE = "You never asked for anything."
-TOO_LITTLE_HEADLINE = "Nothing settled yet."
 
 FORBIDDEN_HANGUP_RE = re.compile(
     r"\b(hung\s+up|hangs?\s+up|hanging\s+up|end(?:s|ed)\s+the\s+call|cuts?\s+the\s+call|dropped|disconnected|"
@@ -76,7 +75,7 @@ def default_headline(outcome: str, session: CallSession) -> str:
     if outcome == "no_ask":
         return NO_ASK_HEADLINE
     if outcome == "too_little":
-        return TOO_LITTLE_HEADLINE
+        return _short(f"{name} was just getting started.", "They were just getting started.")
     return _short(f"{name} didn’t say yes.", "They didn’t say yes.")
 
 
@@ -140,7 +139,7 @@ async def judge_outcome(
 ) -> Tuple[Dict[str, str], bool]:
     """Returns `({outcome, color, headline}, fallback_used)`."""
     if not session.player_spoke:
-        return _result("too_little", TOO_LITTLE_HEADLINE), False
+        return _result("too_little", default_headline("too_little", session)), False
 
     try:
         parsed = await ask_json(

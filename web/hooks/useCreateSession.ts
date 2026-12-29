@@ -22,7 +22,7 @@ export type CreateStatus =
   | "live"
   | "writing" // the talking is over, and the text is being written
   | "unwritten" // it couldn't be written; the conversation is kept
-  | "failed"; // couldn't start
+  | "failed"; // couldn't start, and the green button is back
 
 const WRAP_LINE = "Okay, here’s what I’ve got.";
 const CREATED_BY_RPC_MS = 10_000;
@@ -179,6 +179,9 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
         return;
       }
       setMessage("");
+      later(() => {
+        if (!stale() && statusRef.current === "connecting") setMessage(MESSAGES.calling);
+      }, 1000);
 
       try {
         const token = await requestToken({
@@ -195,7 +198,10 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
           {
             creator_prompt: (p) => {
               if (stale() || typeof p.text !== "string") return;
-              if (statusRef.current === "connecting") setStatus("live");
+              if (statusRef.current === "connecting") {
+                setMessage("");
+                setStatus("live");
+              }
               if (statusRef.current === "live") setLine(p.text);
             },
             no_sound: (p) => {

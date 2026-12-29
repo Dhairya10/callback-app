@@ -12,16 +12,18 @@ import {
 } from "@/lib/characters";
 import type { CreateStatus } from "@/hooks/useCreateSession";
 import { FaceArtwork, HERO, RoundFace } from "./CharacterAvatar";
-import { EndButton } from "./CallScreen";
 import { PencilIcon, PhoneIcon } from "./Icons";
 import { BackButton } from "./ProfileScreens";
 import { Sheet } from "./Sheet";
+
+const INTRO = "Tell us about them on a quick call.";
+const INTRO_DETAIL = "A few easy questions. It takes about a minute.";
 
 const BAR_HEIGHTS = [22, 40, 56, 40, 22];
 const BAR_WEIGHTS = [0.8, 0.95, 1, 0.9, 0.75];
 
 /** Five white bars that move with whoever is speaking. */
-function VoiceBars({ getLevel, active }: { getLevel: () => number; active: boolean }) {
+function VoiceBars({ getLevel, active, hidden }: { getLevel: () => number; active: boolean; hidden: boolean }) {
   const barsRef = useRef<(HTMLSpanElement | null)[]>([]);
   useEffect(() => {
     if (!active) return;
@@ -41,7 +43,7 @@ function VoiceBars({ getLevel, active }: { getLevel: () => number; active: boole
     };
   }, [active, getLevel]);
   return (
-    <div className="voice-bars" aria-hidden="true">
+    <div className="voice-bars" aria-hidden="true" style={{ visibility: hidden ? "hidden" : undefined }}>
       {BAR_HEIGHTS.map((height, i) => (
         <span
           key={i}
@@ -55,11 +57,14 @@ function VoiceBars({ getLevel, active }: { getLevel: () => number; active: boole
   );
 }
 
+/** Quiet until the green button is tapped. Then the app talks, and the same button ends the call. */
 export function CreateCallScreen({
   status,
   line,
   message,
   getLevel,
+  onBack,
+  onStart,
   onEnd,
   onTryAgain,
   onGoHome,
@@ -69,29 +74,34 @@ export function CreateCallScreen({
   line: string;
   message: string;
   getLevel: () => number;
+  onBack: () => void;
+  onStart: () => void;
   onEnd: () => void;
   onTryAgain: () => void;
   onGoHome: () => void;
 }) {
+  const waiting = status === "idle" || status === "failed"; // for the tap on the green button
   const unwritten = status === "unwritten";
-  const stopped = unwritten || status === "failed";
-  const text = unwritten ? "We couldn’t create them this time." : line;
+  const beforeTalking = waiting || status === "connecting";
+  const text = unwritten ? "We couldn’t create them this time." : beforeTalking ? INTRO : line;
+  const smallLine = status === "idle" ? INTRO_DETAIL : message;
   return (
     <main className="screen create-call">
+      {waiting && <BackButton onClick={onBack} className="create-call-back" />}
       <div className="create-call-text">
         <h1 aria-live="polite" key={text} className={text.length > 28 ? "is-long" : ""}>
           {text}
         </h1>
-        {message && (
+        {smallLine && (
           <p className="create-call-status" role="status">
-            {message}
+            {smallLine}
           </p>
         )}
       </div>
-      {stopped ? (
+      {unwritten ? (
         <div className="call-failed btn-row-2">
           <button type="button" className="btn-primary" onClick={onTryAgain}>
-            {unwritten ? "Try again" : "Call again"}
+            Try again
           </button>
           <button type="button" className="btn-outline" onClick={onGoHome}>
             Home
@@ -99,8 +109,21 @@ export function CreateCallScreen({
         </div>
       ) : (
         <>
-          <VoiceBars getLevel={getLevel} active={status === "live"} />
-          {status === "writing" ? <div className="end-wrap end-wrap-empty" /> : <EndButton onClick={onEnd} />}
+          <VoiceBars getLevel={getLevel} active={status === "live"} hidden={beforeTalking} />
+          {status === "writing" ? (
+            <div className="end-wrap end-wrap-empty" />
+          ) : (
+            <div className="end-wrap">
+              <button
+                type="button"
+                className={`end-btn call-toggle ${waiting ? "is-start" : ""}`}
+                onClick={waiting ? onStart : onEnd}
+                aria-label={waiting ? "Start the call" : "End the call"}
+              >
+                <PhoneIcon size={30} />
+              </button>
+            </div>
+          )}
         </>
       )}
     </main>

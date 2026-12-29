@@ -218,10 +218,7 @@ export default function CallbackApp() {
             onOpenProfile={() => navigate({ screen: "PROFILE_EDIT" })}
             onCall={(p, panel) => startCountdown(p.id, panel)}
             onOpenDetails={(id) => navigate({ screen: "CREATE_DETAILS", personId: id })}
-            onCreate={() => {
-              navigate({ screen: "CREATE_CALL" });
-              startCreate();
-            }}
+            onCreate={() => navigate({ screen: "CREATE_CALL" })}
             onOpenTricks={() => navigate({ screen: "TRICKS_CAROUSEL" })}
           />
         )}
@@ -236,8 +233,10 @@ export default function CallbackApp() {
             line={create.line}
             message={create.message}
             getLevel={create.getLevel}
+            onBack={back}
+            onStart={startCreate}
             onEnd={endCreate}
-            onTryAgain={() => (create.status === "unwritten" ? void create.tryAgain() : startCreate())}
+            onTryAgain={() => void create.tryAgain()}
             onGoHome={() => {
               create.reset();
               goHome();

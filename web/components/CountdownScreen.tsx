@@ -84,10 +84,11 @@ export function CountdownScreen({
     }
     const x = panel.clientWidth / 2;
     const y = CALL_TOP + (screen.clientHeight - CALL_TOP - CALL_BOTTOM) / 2;
-    const width = portrait.clientWidth;
-    const scale = ((CALL_FACE / 120) * 104) / width;
+    // On a short screen the picture is smaller than the screen is wide.
+    const size = Math.min(portrait.clientWidth, portrait.clientHeight);
+    const scale = ((CALL_FACE / 120) * 104) / size;
     const radius = CALL_FACE / 2;
-    const centre = panel.clientHeight - width / 2;
+    const centre = panel.clientHeight - size / 2;
     const far = Math.hypot(panel.clientWidth, panel.clientHeight);
     // The circle closes around the picture first, then both shrink as one, so the shoulders always fill it.
     const easing = "cubic-bezier(.4,0,.2,1)";
@@ -119,19 +120,22 @@ export function CountdownScreen({
   return (
     <main className="screen countdown">
       <div ref={panelRef} className="countdown-panel" style={{ backgroundColor: person.color }}>
+        <div className={`countdown-words ${leaving ? "is-gone" : ""}`}>
+          <p className="countdown-label" role="status">
+            Calling {spokenName(person.name)} in
+          </p>
+          <span key={digit} className={`countdown-digit ${leaving ? "is-gone" : ""}`} aria-live="assertive">
+            {digit}
+          </span>
+        </div>
         <FaceArtwork
           ref={portraitRef}
           faceId={person.faceId}
           viewBox={PORTRAIT}
+          preserveAspectRatio="xMidYMax meet"
           background={false}
           className="countdown-portrait"
         />
-        <p className={`countdown-label ${leaving ? "is-gone" : ""}`} role="status">
-          Calling {spokenName(person.name)} in
-        </p>
-        <span key={digit} className={`countdown-digit ${leaving ? "is-gone" : ""}`} aria-live="assertive">
-          {digit}
-        </span>
       </div>
       <div className={`countdown-footer ${leaving ? "is-gone" : ""}`}>
         <button type="button" className="btn-outline" onClick={onCancel} disabled={leaving}>

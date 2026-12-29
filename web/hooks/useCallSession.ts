@@ -51,7 +51,7 @@ function toResult(raw: Record<string, any>, durationSec: unknown): CallResultPay
   return {
     outcome: String(raw.outcome ?? ""),
     color: raw.color === "green" || raw.color === "red" ? raw.color : "amber",
-    headline: String(raw.headline || "Nothing settled yet."),
+    headline: String(raw.headline || "They were just getting started."),
     durationSec: Number(durationSec) || 0,
     debriefEligible: Boolean(raw.debriefEligible ?? raw.debrief_eligible),
     waitFaces: waitFaces.length ? waitFaces : ["unmoved"],

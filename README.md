@@ -68,7 +68,7 @@ Restart the voice agent after any change.
 |---|---|
 | Life facts | [`agent/life_facts.yaml`](agent/life_facts.yaml) |
 | Voices, one per person and one per avatar | `voices` in [`agent/settings.yaml`](agent/settings.yaml) |
-| Models, silence timings, the 20-minute nudge to wrap up | [`agent/settings.yaml`](agent/settings.yaml) |
+| Models, silence timings, how long to wait for someone to finish (`turns`), the 20-minute nudge to wrap up | [`agent/settings.yaml`](agent/settings.yaml) |
 | What moves each character, and what they can agree to | [`agent/scenarios/`](agent/scenarios/) |
 | Ringtone | Replace [`web/public/audio/ringtone.mp3`](web/public/audio/ringtone.mp3) |
 

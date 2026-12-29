@@ -11,27 +11,30 @@ from typing import Any, AsyncIterable, Dict, List, Optional
 from dotenv import load_dotenv
 from livekit import rtc
 from livekit.agents import Agent, AgentSession, JobContext, ModelSettings, RunContext, WorkerOptions, cli, function_tool
-from livekit.agents.llm import StopResponse
+from livekit.agents.llm import ChatContext, StopResponse
 from ulid import ULID
 
 from .config import (
     BUILT_IN_IDS,
+    FALLBACK_GREETING,
     CharacterSheet,
     PlayerProfile,
     Settings,
     build_character_system_prompt,
     custom_character_sheet,
+    greeting_instructions,
     load_character,
     load_settings,
+    pick_greeting,
 )
 from .creator import run_creator_call
 from .debrief import finalize_debrief, select_moments
 from .evaluation import build_wait_faces, judge_outcome
-from .guard import has_devanagari
 from .rtc_utils import (
     Voice,
     build_llm,
     build_stt,
+    build_turn_taking,
     hold_first_sentence,
     message_text,
     parse_metadata,
@@ -51,6 +54,8 @@ logger = logging.getLogger("callback.main")
 
 LAST_THOUGHT_WAIT_S = 2.5
 GOODBYE_WAIT_S = 12.0
+GREETING_WAIT_S = 3.0
+WRAP_UP_NUDGE = "This call has gone on for a long time. Start wrapping it up, in a natural way."
 
 
 def _load_env() -> None:
@@ -79,52 +84,6 @@ def sheet_from_metadata(meta: Dict[str, Any]) -> CharacterSheet:
         return custom_character_sheet(custom, open_sheet(custom.get("sealedSheet")))
     logger.warning("Unknown character %r, using Meera", character_id)
     return load_character("meera")
-
-
-def private_note(session: CallSession, turn: TurnRecord) -> str:
-    """
-    Decided before they speak: may they say yes in this reply? Only earlier replies count, and if the
-    check on the last one isn't back yet, the answer is "not yet".
-    """
-    earlier = [t for t in session.turns if t.turn_index < turn.turn_index]
-    st = compute_call_state(earlier)
-    ready = session.eval_ready_for_next_reply(turn)
-    turn.yes_allowed = ready and st.yes_allowed
-
-    lines: List[str] = []
-    if turn.yes_allowed:
-        lines.append(
-            "You may agree now, if they ask for something specific that you can really give, unless what they just "
-            f"said hurts you. The most you can agree to: {session.sheet.authority_ceiling}"
-        )
-        if st.main_ask:
-            lines.append(f"What they want: {st.main_ask}.")
-        lines.append("Say exactly what you agree to, with the number, day or time. Never agree to more than you can.")
-    else:
-        missing = st.missing_for_yes()
-        lines.append(
-            "You can't agree yet" + (f", because {'; '.join(missing)}." if missing else ".")
-            + " Don't promise it or say it's decided."
-        )
-        if st.hurt_count < 2:
-            if not st.pushed_back and len(earlier) >= 1:
-                lines.append("Push back now, in your own way.")
-            elif st.pushed_back and not st.brush_off_tried:
-                lines.append("Try your polite brush-off soon, in your own words.")
-    if st.agreed:
-        lines.append(f"You have already agreed to this: {st.agreed}. Stick to it, and wrap up when it feels done.")
-    if st.hurt_count >= 2:
-        lines.append("They have hurt you more than once. Say a clear no, say bye, and use `end_call`.")
-    elif st.hurt_count == 1:
-        lines.append("They have already hurt you once. If they do it again, say a clear no and wrap up.")
-    if session.wrap_up_due:
-        lines.append("This call has gone on for a long time. Wrap it up naturally in the next reply or two.")
-    lines.append(
-        "They are speaking Hindi or a mix. Answer the same way."
-        if has_devanagari(turn.user_raw)
-        else "They just spoke English. Answer in Indian English."
-    )
-    return "[PRIVATE NOTE FOR THIS REPLY. NEVER MENTION IT.]\n" + "\n".join(f"- {x}" for x in lines)
 
 
 class CallbackVoiceAgent(Agent):
@@ -158,8 +117,9 @@ class CallbackVoiceAgent(Agent):
         self._ending = False  # somebody is saying goodbye
         self._ended = False
         self._goodbye_heard = asyncio.Event()
+        self._nudged = False
 
-        # The turn the character is answering. None while they say the opening or a check-in.
+        # The turn the character is answering. None while they say hello or a check-in.
         self.replying_to: Optional[TurnRecord] = None
         self._connect_started = time.monotonic()
         self._turn_ended_at = 0.0
@@ -174,11 +134,26 @@ class CallbackVoiceAgent(Agent):
 
     # -- pick up -------------------------------------------------------------
 
+    async def _write_greeting(self) -> str:
+        """Their own hello, different on every call. Written while the phone is still ringing."""
+        ctx = ChatContext.empty()
+        ctx.add_message(role="system", content=str(self.instructions))
+        ctx.add_message(role="user", content=greeting_instructions(self.call.player))
+        try:
+            reply = await asyncio.wait_for(self.session.llm.chat(chat_ctx=ctx).collect(), timeout=GREETING_WAIT_S)
+            return pick_greeting(reply.text)
+        except Exception as exc:
+            logger.warning("No greeting in time: %s", exc or type(exc).__name__)
+            return FALLBACK_GREETING
+
     async def on_enter(self) -> None:
+        greeting = self.spawn(self._write_greeting(), "greeting")
         if not await wait_for_player_audio(self.ctx.room):
             logger.info("The player never turned their mic on")
+            greeting.cancel()
             await self.finish_call("disconnected")
             return
+        hello = await greeting  # the player hears ringing until this is ready
         wait_ms = int((time.monotonic() - self._connect_started) * 1000)
         self.telemetry.capture_call_started(self.call, connect_wait_ms=wait_ms)
         self.tracer.call_start(self.call, self.settings, speaker=self.voice.speaker, connect_wait_ms=wait_ms)
@@ -187,14 +162,14 @@ class CallbackVoiceAgent(Agent):
             return
         if self.timers:
             self.timers.start_call_clock()
-        await self.say_line(self.call.sheet.opening_for(self.call.player))
+        await self.say_line(hello)
 
     async def say_line(self, line: str, allow_interruptions: bool = True) -> None:
-        """A fixed line that isn't a reply: the opening, a check-in, the last goodbye."""
+        """A fixed line that isn't a reply: the hello, a check-in, the last goodbye."""
         self.replying_to = None
         await self.session.say(line, allow_interruptions=allow_interruptions)
 
-    # -- before each reply ---------------------------------------------------
+    # -- the player's turn ---------------------------------------------------
 
     def on_player_started_speaking(self) -> None:
         if self._quiet_since is not None:
@@ -219,10 +194,13 @@ class CallbackVoiceAgent(Agent):
         self.tracer.stt(turn.turn_index, turn.user_raw, turn.silence_before_s)
         self.spawn(self.thoughts.romanize_user_turn(turn), f"roman-{turn.turn_index}")
 
-        note = private_note(self.call, turn)
-        state = compute_call_state([t for t in self.call.turns if t.turn_index < turn.turn_index])
-        self.tracer.state(turn.turn_index, state, turn.yes_allowed, note)
-        turn_ctx.add_message(role="system", content=note)
+        if self.call.wrap_up_due and not self._nudged:
+            # The only thing code ever tells them during a call. It stays in their memory, so once is enough.
+            self._nudged = True
+            turn_ctx.add_message(role="system", content=WRAP_UP_NUDGE)
+            memory = self.chat_ctx.copy()
+            memory.add_message(role="system", content=WRAP_UP_NUDGE)
+            await self.update_chat_ctx(memory)
 
     # -- the reply -----------------------------------------------------------
 
@@ -289,9 +267,8 @@ class CallbackVoiceAgent(Agent):
     @function_tool(
         name="end_call",
         description=(
-            "Hang up. Use it in the same reply as your short goodbye, once the conversation is really over: you "
-            "agreed and confirmed it, you gave a clear no, they accepted your brush-off, they said bye, it is going "
-            "in circles, or they are abusive."
+            "Hang up. Use it in the same reply as your short goodbye, once the conversation is really over, or if "
+            "they are abusive."
         ),
     )
     async def tool_end_call(self, context: RunContext) -> Optional[str]:
@@ -454,14 +431,8 @@ async def run_rehearsal_call(ctx: JobContext, settings: Settings, meta: Dict[str
         stt=build_stt(settings),
         llm=build_llm(settings),
         tts=voice.tts,
-        vad=None,
         user_away_timeout=None,
-        turn_handling={
-            "turn_detection": "stt",
-            "endpointing": {"mode": "fixed", "min_delay": 0.25, "max_delay": 2.0},
-            "interruption": {"mode": "vad", "min_words": 2},
-            "preemptive_generation": {"enabled": False},
-        },
+        **build_turn_taking(settings),
     )
 
     async def _no_sound(active: bool) -> None:
@@ -520,6 +491,8 @@ async def run_rehearsal_call(ctx: JobContext, settings: Settings, meta: Dict[str
         if str(getattr(ev, "new_state", "")) == "speaking":
             agent.on_player_started_speaking()
             agent.spawn(timers.on_user_started_speaking(), "player-speaking")
+        elif session.agent_state == "listening" and not agent._ending:
+            timers.on_agent_listening()  # a cough or some noise must not stop the check-ins for good
 
     @session.on("agent_state_changed")
     def _on_agent_state(ev: Any) -> None:
@@ -568,6 +541,8 @@ async def entrypoint(ctx: JobContext) -> None:
 
 def main() -> None:
     _load_env()
+    # We never use the local end-of-turn model, and loading it early costs about 450 MB.
+    os.environ.setdefault("LIVEKIT_AGENTS_PRELOAD_LOCAL_INFERENCE", "0")
     logging.basicConfig(
         level=os.environ.get("LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",

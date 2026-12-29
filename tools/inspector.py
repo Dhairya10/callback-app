@@ -273,7 +273,7 @@ INSPECTOR_HTML = r"""<!doctype html>
     <div id="content" class="content">
       <div class="empty">
         Run <code>uv run --project agent python -m agent.main dev</code> with <code>DEV_TRACE=1</code> and start a call at <code>http://localhost:3000</code>.<br /><br />
-        Everything the player says, whether a yes is allowed before each reply, the private note, what was heard, the thoughts, the result and the debrief will show up live here.
+        Everything the player says, what was heard, the thoughts, the result and the debrief will show up live here.
       </div>
     </div>
   </main>
@@ -370,7 +370,6 @@ function buildSynthesizedEventsFromSaved(saved) {
   }];
   for (const t of (internal.turns || [])) {
     out.push({ type: "stt", turn_index: t.turn_index, data: { user_raw: t.user_raw, silence_before_s: t.silence_before_s, word_count: (t.user_raw||"").split(/\s+/).length } });
-    out.push({ type: "state", turn_index: t.turn_index, data: { yes_allowed: t.yes_allowed } });
     if (t.npc_raw) out.push({ type: "llm_reply", turn_index: t.turn_index, data: { npc_raw: t.npc_raw, first_sentence_ms: t.first_sentence_ms } });
     if (t.turn_e2e_ms) out.push({ type: "tts_speak", turn_index: t.turn_index, data: { speaker: "-", turn_e2e_ms: t.turn_e2e_ms } });
     if (t.eval) out.push({ type: "thought", turn_index: t.turn_index, data: { eval: t.eval, latency_ms: t.thought_ms, user_roman: t.user_roman, held_silence: t.held_silence } });
@@ -436,7 +435,6 @@ function render() {
     <div class="meters">
       ${kv("On the call", creatorLines.length ? "New character" : `${callStart?.npc_name || "-"} · ${callStart?.player || "-"}`)}
       ${creatorLines.length ? "" : [
-        kv("May say yes", yesNo(state.yes_allowed), state.yes_allowed ? "var(--green)" : "var(--amber)"),
         kv("Pushed back", yesNo(state.pushed_back)),
         kv("Brush-off tried", yesNo(state.brush_off_tried)),
         kv("Moved by", (state.moved_by || []).join(" / ") || "nothing yet"),
@@ -475,7 +473,6 @@ function render() {
   }
 
   for (const t of turnArr) {
-    const st = t.state;
     const l = t.llm_reply;
     const tts = t.tts_speak;
     const th = t.thought;
@@ -499,14 +496,6 @@ function render() {
           <span class="lat-chip">words: <b>${t.stt.word_count ?? "-"}</b></span>
           <span class="lat-chip">quiet before: <b>${t.stt.silence_before_s ?? 0}s</b></span>
         </div>
-      </div>` : ""}
-
-      ${st ? `<div class="stage">
-        <div class="stage-row">
-          <span class="stage-tag tag-rules">BEFORE</span>
-          <span class="pill ${st.yes_allowed ? "pill-green" : "pill-amber"}">${st.yes_allowed ? "may say yes" : "not yet"}</span>
-        </div>
-        ${st.private_note ? `<details><summary>Private note for this reply</summary><pre class="io">${esc(st.private_note)}</pre></details>` : ""}
       </div>` : ""}
 
       ${l ? `<div class="stage">

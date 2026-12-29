@@ -5,6 +5,7 @@ import { Room, RoomEvent, Track, type RemoteTrack, type RpcInvocationData } from
 /** What both voice sessions share: the mic check, the room, and the messages. */
 
 export const MESSAGES = {
+  calling: "Calling…",
   allowMic: "Allow your mic to talk",
   micBlocked: "Your mic is blocked. Allow it in your browser, then call again.",
   micMissing: "We can’t find a mic. Plug one in, or try your phone.",

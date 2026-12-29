@@ -5,9 +5,8 @@ import json
 
 import pytest
 
-from agent.config import build_character_system_prompt, load_settings
+from agent.config import BUILT_IN_IDS, build_character_system_prompt, greeting_instructions, load_settings, pick_greeting
 from agent.evaluation import build_wait_faces, clean_headline, judge_outcome
-from agent.main import private_note
 from agent.session import ReplySegment, compute_call_state, is_bare_apology
 from agent.thought import ThoughtAndTranslitService, parse_turn_eval
 
@@ -19,47 +18,7 @@ def settings():
     return load_settings()
 
 
-def next_reply_allows_yes(call, said="Can you take 20% to your boss on Monday?") -> bool:
-    turn = call.add_player_text(said)
-    private_note(call, turn)
-    return turn.yes_allowed
-
-
-# -- a yes has to be earned -------------------------------------------------
-
-EARNED = dict(pushed_back=True, brush_off=True, moved_by="three launches with numbers")
-
-
-def test_yes_allowed_when_everything_is_there():
-    call = make_call()
-    exchange(call, "I led three launches", "Budget is tight. Maybe next quarter.", **EARNED)
-    assert next_reply_allows_yes(call)
-
-
-@pytest.mark.parametrize("missing", ["pushed_back", "brush_off", "moved_by"])
-def test_each_missing_part_blocks_a_yes(missing):
-    call = make_call()
-    ev = {k: v for k, v in EARNED.items() if k != missing}
-    exchange(call, "I led three launches", "Hmm.", **ev)
-    assert not next_reply_allows_yes(call)
-
-
-def test_first_reply_and_late_or_failed_check_mean_not_yet():
-    call = make_call()
-    assert not next_reply_allows_yes(call)
-    for status in ("pending", "failed"):
-        call = make_call()
-        exchange(call, "I led three launches", "Maybe next quarter.", **EARNED)
-        exchange(call, "So can you?", "Let me see.", status=status)
-        assert not next_reply_allows_yes(call)
-
-
-def test_please_never_wins():
-    call = make_call()
-    for _ in range(6):
-        exchange(call, "Please, please give me the raise", "Maybe next quarter.", pushed_back=True, brush_off=True)
-    assert not next_reply_allows_yes(call)
-    assert "nothing they said has really moved you" in private_note(call, call.turns[-1])
+# -- turns -------------------------------------------------------------------
 
 
 def test_split_sentence_is_one_turn():
@@ -82,30 +41,14 @@ def test_reply_nobody_heard_does_not_split_a_turn():
 # -- going cold, and the way back -------------------------------------------
 
 
-def test_cold_then_repaired_then_cold_again_is_a_no():
+def test_cold_then_repaired_then_cold_again():
     call = make_call()
-    exchange(call, "I led three launches", "Maybe next quarter.", **EARNED)
     exchange(call, "But others here earn more", "Okay. No exceptions.", hurt=True)
     assert call.state.temperature == "cold"
-    assert not next_reply_allows_yes(call, "What would your boss need to hear?")
-
-    turn = call.turns[-1]
-    turn.segments.append(ReplySegment(generated="Good question. Numbers."))
-    call.add_heard_reply("Good question. Numbers.")
-    turn.eval = parse_turn_eval(
-        {"heard": "a", "means": "b", "decided": "c", "moved_by": "asked what my boss needs"}, turn.user_raw
-    )
-    turn.eval_status = "done"
+    exchange(call, "What would your boss need to hear?", "Numbers.", moved_by="asked what my boss needs")
     assert call.state.temperature == "warm"
-    assert next_reply_allows_yes(call, "Then take 20% to her on Monday")
-
-    call.turns[-1].segments.append(ReplySegment(generated="Hmm."))
-    call.add_heard_reply("Hmm.")
-    call.turns[-1].eval_status = "done"
     exchange(call, "Fine, I will quit", "No.", hurt=True)
-    exchange(call, "Sorry, I do have numbers", "No.", repaired=True, moved_by="numbers")
-    assert not next_reply_allows_yes(call)
-    assert "end_call" in private_note(call, call.turns[-1])
+    assert (call.state.temperature, call.state.hurt_count) == ("cold", 2)
 
 
 def test_sorry_repairs_but_never_moves():
@@ -198,10 +141,9 @@ async def test_color_only_comes_from_the_outcome(settings, outcome, color):
 
 
 @pytest.mark.asyncio
-async def test_a_yes_that_was_not_earned_still_stands(settings):
+async def test_a_quick_yes_still_stands(settings):
     call = make_call()
     exchange(call, "Give me 20%", "Okay, I'll pitch 20% on Monday.", agreed="pitch 20% on Monday")
-    assert not call.state.yes_allowed
     result, _ = await judge_outcome(
         call, settings, caller=says({"outcome": "strong", "headline": "Meera will pitch 20% on Monday."})
     )
@@ -212,7 +154,7 @@ async def test_a_yes_that_was_not_earned_still_stands(settings):
 async def test_too_little_needs_no_clear_answer(settings):
     call = make_call()
     result, _ = await judge_outcome(call, settings, caller=says(AssertionError("no LLM call when nobody spoke")))
-    assert result["outcome"] == "too_little" and result["headline"] == "Nothing settled yet."
+    assert result["outcome"] == "too_little" and result["headline"] == "Meera was just getting started."
 
     exchange(call, "Can I get Friday off?", "Yes, Friday is fine.", agreed="Friday off")
     result, fallback = await judge_outcome(call, settings, caller=says({"outcome": "too_little"}))
@@ -278,6 +220,22 @@ def test_wait_faces():
 
 
 # -- the prompt -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("who", BUILT_IN_IDS)
+def test_prompt_has_no_script(who):
+    call = make_call(who)
+    text = build_character_system_prompt(call.sheet, call.player)
+    assert "There is no order to follow" in text and "is your call" in text
+    assert "word for word" in text and len(call.sheet.sample_lines) >= 4
+    for gone in ("private note", "HOW THE CALL GOES", "Push back in", "three times", "One to three", "They might call about"):
+        assert gone not in text, gone
+
+
+def test_greeting_leaves_the_topic_to_the_caller():
+    named = greeting_instructions(make_call().player)
+    assert "Priya" in named and "in English" in named and "Don't guess why they called" in named
+    assert {pick_greeting("Hi Priya!\n\n2) Hey.\n- \"Hello?\"") for _ in range(60)} == {"Hi Priya!", "Hey.", "Hello?"}
 
 
 def test_prompt_never_guesses_a_skipped_gender():

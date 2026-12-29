@@ -7,12 +7,13 @@ from io import StringIO
 from types import SimpleNamespace
 
 import pytest
+from livekit.agents.llm import ChatContext
 from rich.console import Console
 
 from agent import main as agent_main
 from agent.config import load_life_facts, load_settings
 from agent.guard import clean_roman_text, fallback_romanize, has_devanagari
-from agent.rtc_utils import hold_first_sentence
+from agent.rtc_utils import build_turn_taking, hold_first_sentence, mostly_hindi
 from agent.session import ReplySegment
 from agent.store import SessionStore, route_public_get
 from agent.telemetry import TelemetryClient
@@ -210,9 +211,114 @@ async def test_twenty_minutes_is_a_nudge_not_a_cut_off(settings):
     timers.start_call_clock()
     await asyncio.sleep(1.1)
     assert call.wrap_up_due and events == [] and not call.ended
-    turn = call.add_player_text("one more thing")
-    assert "Wrap it up naturally" in agent_main.private_note(call, turn)
     timers.cancel_all()
+
+
+@pytest.mark.asyncio
+async def test_nothing_is_whispered_to_them_except_one_nudge(rig):
+    async def nothing(*_a):
+        return None
+
+    rig.agent.thoughts.romanize_user_turn = nothing
+    memory = []
+
+    async def remember(ctx):
+        memory.append([i.text_content for i in ctx.items if i.role == "system"])
+
+    rig.agent.update_chat_ctx = remember
+
+    async def player_says(text):
+        ctx = ChatContext.empty()
+        await rig.agent.on_user_turn_completed(ctx, SimpleNamespace(text_content=text))
+        rig.call.turns[-1].segments.append(ReplySegment(generated="Hmm."))
+        rig.call.add_heard_reply("Hmm.")
+        return [i.text_content for i in ctx.items]
+
+    assert await player_says("Hi, how are you?") == []
+    assert await player_says("I want 20%") == []
+    rig.call.wrap_up_due = True
+    assert await player_says("One more thing") == [agent_main.WRAP_UP_NUDGE]
+    assert await player_says("And another") == []
+    assert memory == [[agent_main.WRAP_UP_NUDGE]]
+    await drain(rig.agent)
+
+
+# -- the greeting -----------------------------------------------------------
+
+
+def fake_llm(answer, seen=None):
+    async def collect():
+        if isinstance(answer, float):
+            await asyncio.sleep(answer)
+        if isinstance(answer, Exception):
+            raise answer
+        return SimpleNamespace(text=str(answer))
+
+    def chat(chat_ctx):
+        if seen is not None:
+            seen.extend(i.text_content for i in chat_ctx.items)
+        return SimpleNamespace(collect=collect)
+
+    return SimpleNamespace(chat=chat)
+
+
+@pytest.mark.asyncio
+async def test_they_write_their_own_hello(rig, monkeypatch):
+    seen = []
+    rig.agent.session.llm = fake_llm('1. "Hi Priya! How are you?"\n', seen)
+    assert await rig.agent._write_greeting() == "Hi Priya! How are you?"
+    assert "You are Meera" in seen[0] and "Your phone is ringing" in seen[1]
+    monkeypatch.setattr(agent_main, "GREETING_WAIT_S", 0.01)
+    for bad in (5.0, RuntimeError("down"), ""):
+        rig.agent.session.llm = fake_llm(bad)
+        assert await rig.agent._write_greeting() == "Hello?"
+
+
+@pytest.mark.asyncio
+async def test_the_phone_rings_until_the_hello_is_ready(rig, monkeypatch):
+    async def ready(_room):
+        return True
+
+    async def say(line, allow_interruptions=True):
+        rig.sent.append(("said", line))
+
+    monkeypatch.setattr(agent_main, "wait_for_player_audio", ready)
+    rig.agent.session.llm = fake_llm("Hey, Priya.")
+    rig.agent.session.say = say
+    rig.agent.voice = SimpleNamespace(speaker="x", lang="en-IN")
+    await rig.agent.on_enter()
+    assert [m for m, _ in rig.sent] == ["call_started", "said"] and rig.sent[1][1] == "Hey, Priya."
+
+
+# -- listening and speaking -------------------------------------------------
+
+
+def test_voice_follows_the_main_language():
+    for text in ("ठीक है।", "Package तो ठीक है बेटा।", "Monday को meeting में बात करते हैं।"):
+        assert mostly_hindi(text), text
+    for text in ("अच्छा, tell me about it.", "Okay beta.", "20%", "अरे, this week is mad for everyone."):
+        assert not mostly_hindi(text), text
+
+
+@pytest.mark.asyncio
+async def test_a_short_first_word_does_not_pick_the_language():
+    async def chunks():
+        for c in ("अच्छा? ", "Tell me ", "what happened."):
+            yield c
+
+    first, _ = await hold_first_sentence(chunks())
+    assert not mostly_hindi(first)
+
+
+def test_turn_taking(settings, monkeypatch):
+    monkeypatch.setenv("LIVEKIT_URL", "wss://example.livekit.cloud")
+    monkeypatch.setenv("LIVEKIT_API_KEY", "k")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", "s")
+    smart = build_turn_taking(settings)
+    assert smart["turn_handling"]["turn_detection"].model == "turn-detector-v1" and smart["vad"] is not None
+    settings.turns.smart_end_of_turn = False
+    plain = build_turn_taking(settings)
+    assert plain["turn_handling"]["turn_detection"] == "stt" and plain["vad"] is None
 
 
 # -- config and text --------------------------------------------------------
@@ -241,20 +347,19 @@ def test_trace_reaches_the_inspector_but_never_the_public_store(tmp_path, settin
     call.outcome = "partial"
     tracer.call_start(call, settings, speaker="voice", connect_wait_ms=100)
     tracer.stt(1, turn.user_raw, 3.2)
-    tracer.state(1, call.state, False, "note")
     tracer.llm_reply(1, turn.npc_raw, 700)
     tracer.tts_speak(1, "voice", 1400)
     tracer.thought(turn, call.state)
     tracer.call_end(call, "player_ended", 3000)
     tracer.creator_done("complete", {"character": {"name": "Neha", "sealedSheet": "secret"}}, 10)
     out = buf.getvalue()
-    for marker in ("CALL STARTED", "[STT]", "[really]", "[STATE]", "[LLM]", "[TTS]", "[BG T1]", "CALL ENDED"):
+    for marker in ("CALL STARTED", "[STT]", "[really]", "[LLM]", "[TTS]", "[BG T1]", "CALL ENDED"):
         assert marker in out, marker
     assert "secret" not in out
     assert route_public_get(SessionStore(tmp_path), f"/sessions/{SID}.events.jsonl")[0] == 400
     assert list_sessions(tmp_path)[0]["session_id"] == SID
     status, _, body = route_inspector_api(tmp_path, f"/api/sessions/{SID}")
-    assert status == 200 and len(json.loads(body)["events"]) == 8
+    assert status == 200 and len(json.loads(body)["events"]) == 7
 
 
 def test_trace_off_writes_nothing(tmp_path, settings):
