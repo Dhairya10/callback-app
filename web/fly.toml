@@ -1,6 +1,6 @@
 # Callback Next.js Frontend (Fly.io Singapore `sin`)
-# Deploy from web/: fly launch --no-deploy && fly deploy
-app = "callback-web"
+# How to deploy: docs/deployment.md
+app = "call-back"
 primary_region = "sin"
 
 [build]

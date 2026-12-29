@@ -131,12 +131,14 @@ async def test_nothing_said_is_empty_without_an_llm_call(settings):
 @pytest.mark.asyncio
 async def test_failed_creation_keeps_the_conversation_for_try_again(settings, tmp_path):
     store = SessionStore(tmp_path)
-    assert await creator.create_and_save(store, settings, SID, INTAKE, [], caller=says(RuntimeError("down"))) == {"failed": True}
+    down = says(RuntimeError("down"))
+    assert await creator.create_and_save(store, settings, SID, INTAKE, [], "RM_abc", caller=down) == {"failed": True}
     status, public = route_public_get(store, f"/sessions/{SID}")
     assert status == 200 and public["status"] == "failed" and "intake" not in public
 
     again = await creator.retry_creation(store, settings, SID, caller=says(GOOD))
     assert again["character"]["name"] == "Neha"
+    assert store.read_record(SID)["internal"]["livekit_session_id"] == "RM_abc"
     # A second tap must not make a second Neha.
     same = await creator.retry_creation(store, settings, SID, caller=says(AssertionError("no LLM call")))
     assert same["character"]["id"] == again["character"]["id"]

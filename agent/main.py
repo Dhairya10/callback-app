@@ -367,7 +367,13 @@ class CallbackVoiceAgent(Agent):
 async def run_rehearsal_call(ctx: JobContext, settings: Settings, meta: Dict[str, Any]) -> None:
     sheet = sheet_from_metadata(meta)
     player = PlayerProfile.from_raw(meta.get("player_name"), meta.get("player_gender"))
-    call = CallSession(session_id=meta["session_id"], sheet=sheet, player=player, distinct_id=meta["distinct_id"])
+    call = CallSession(
+        session_id=meta["session_id"],
+        sheet=sheet,
+        player=player,
+        distinct_id=meta["distinct_id"],
+        livekit_session_id=ctx.job.room.sid,
+    )
     voice = Voice(settings, settings.voices.speaker_for(sheet))
     # How Sarvam spells मीरा
     letters = Transliterator({"Mira": "Meera", "mira": "Meera"} if sheet.id == "meera" else None)

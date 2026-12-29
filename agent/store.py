@@ -51,6 +51,7 @@ class SessionStore:
             },
             "internal": {
                 "distinct_id": session.distinct_id,
+                "livekit_session_id": session.livekit_session_id,
                 "character_name": session.sheet.name,
                 "player": {"name": session.player.name, "gender": session.player.gender},
                 "started_at": session.started_at,

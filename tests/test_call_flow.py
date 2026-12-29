@@ -404,3 +404,11 @@ def test_trace_reaches_the_inspector_but_never_the_public_store(tmp_path, settin
 def test_trace_off_writes_nothing(tmp_path, settings):
     DevTracer(SID, tmp_path, enabled=False).stt(1, "hello")
     assert not list(tmp_path.iterdir())
+
+
+def test_livekits_id_is_saved_but_never_sent_to_the_browser(settings, tmp_path):
+    store, call = SessionStore(tmp_path), make_call()
+    call.livekit_session_id = "RM_abc"
+    store.save(call, settings)
+    assert store.read_record(SID)["internal"]["livekit_session_id"] == "RM_abc"
+    assert "RM_abc" not in json.dumps(store.read_public(SID))

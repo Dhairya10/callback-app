@@ -287,12 +287,18 @@ def creation_record(
     used_face_ids: List[str],
     status: str,
     result: Optional[Dict[str, Any]] = None,
+    livekit_session_id: str = "",
 ) -> Dict[str, Any]:
     """Saved before the LLM call, so nobody has to say it all twice if that fails."""
     return {
         "session_id": session_id,
         "public": {"mode": "create", "status": status, **(result or {})},
-        "internal": {"saved_at": utc_now_iso(), "intake": intake, "used_face_ids": used_face_ids},
+        "internal": {
+            "saved_at": utc_now_iso(),
+            "intake": intake,
+            "used_face_ids": used_face_ids,
+            "livekit_session_id": livekit_session_id,
+        },
     }
 
 
@@ -302,11 +308,13 @@ async def create_and_save(
     session_id: str,
     intake: List[Dict[str, str]],
     used_face_ids: List[str],
+    livekit_session_id: str = "",
     **kwargs: Any,
 ) -> Dict[str, Any]:
     def save(status: str, result: Optional[Dict[str, Any]] = None) -> None:
         try:
-            store.write_record(session_id, creation_record(session_id, intake, used_face_ids, status, result))
+            record = creation_record(session_id, intake, used_face_ids, status, result, livekit_session_id)
+            store.write_record(session_id, record)
         except Exception as exc:
             logger.error("Could not save %s: %s", session_id, exc)
 
@@ -332,7 +340,13 @@ async def retry_creation(
     if done.get("status") == "created":
         return {"empty": False, "character": done.get("character")}
     return await create_and_save(
-        store, settings, session_id, internal["intake"], internal.get("used_face_ids") or [], **kwargs
+        store,
+        settings,
+        session_id,
+        internal["intake"],
+        internal.get("used_face_ids") or [],
+        livekit_session_id=internal.get("livekit_session_id") or "",
+        **kwargs,
     )
 
 
@@ -363,11 +377,13 @@ class CreatorVoiceAgent(Agent):
         letters: Transliterator,
         store: SessionStore,
         tracer: DevTracer,
+        livekit_session_id: str = "",
     ) -> None:
         super().__init__(instructions=creator_instructions(player, settings.creator.max_questions))
         self.ctx = ctx
         self.settings = settings
         self.session_id = session_id
+        self.livekit_session_id = livekit_session_id
         self.used_face_ids = used_face_ids
         self.voice = voice
         self.letters = letters
@@ -549,6 +565,7 @@ class CreatorVoiceAgent(Agent):
             self.session_id,
             intake,
             self.used_face_ids,
+            livekit_session_id=self.livekit_session_id,
             transliterate_fn=self.letters.to_roman,
         )
 
@@ -592,6 +609,7 @@ async def run_creator_call(ctx: JobContext, settings: Settings, meta: Dict[str, 
         letters=Transliterator(),
         store=store,
         tracer=tracer,
+        livekit_session_id=ctx.job.room.sid,
     )
     pause = settings.creator.pause_seconds
     session = AgentSession(

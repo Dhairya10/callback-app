@@ -5,7 +5,7 @@ Callback runs as two Fly apps in Singapore (`sin`):
 | App | Folder | What it does | Public? |
 |---|---|---|---|
 | `sarvam-agent` | [`agent/`](../agent/) | Holds the voice calls, writes results, stores call files | No |
-| `callback-web` | [`web/`](../web/) | The website | Yes, at `https://callback-web.fly.dev` |
+| `call-back` | [`web/`](../web/) | The website | Yes, at `https://call-back.fly.dev` |
 
 - LiveKit Cloud connects the two during a call. The agent connects out to LiveKit, so it needs no public address.
 - The website also talks to the agent directly, over Fly's private network, at `http://sarvam-agent.internal:8082`. **Both apps must be in the same Fly organization** for that to work.
@@ -50,6 +50,8 @@ swap_size_mb = 512           # spare room on disk for short spikes in memory
 | 2 | about 790 MB |
 | 3 | about 1,000 MB, so this is where the swap may be needed |
 
+On Fly itself, the machine used about 490 MB with no calls (29 Dec 2026, including the system's own share). That's about 140 MB more than on the Mac, so expect the third call to use some swap.
+
 **Processor.** One call used about 10% of a core on the Mac. Fly guarantees this machine 6.25% over time and lets it save up unused time for busy moments. That should cover a few calls after the machine has been idle for a while, but only a test on Fly will show it.
 
 **When to go bigger:**
@@ -62,9 +64,11 @@ swap_size_mb = 512           # spare room on disk for short spikes in memory
 ## 3. Create the two apps
 
 ```bash
-fly apps create sarvam-agent
-fly apps create callback-web
+fly apps create sarvam-agent -o alpha-471
+fly apps create call-back -o alpha-471
 ```
+
+`alpha-471` is the Alpha organization, which has the card. Both apps have to be in it. (`callback` itself belongs to someone else.)
 
 App names are shared by everyone on Fly. If one is taken, pick another and change it in these places, and in the commands below:
 
@@ -120,7 +124,7 @@ Look for these two lines, then press `Ctrl+C`:
 
 ```bash
 grep -E '^(LIVEKIT_URL|LIVEKIT_API_KEY|LIVEKIT_API_SECRET)=.' web/.env.local \
-  | fly secrets import -a callback-web
+  | fly secrets import -a call-back
 ```
 
 **Deploy:**
@@ -154,9 +158,9 @@ Restart both local programs afterwards. Leave the name in the two `fly.toml` fil
 
 1. **Can the website reach the agent?** This should print `{"ok": true}`:
    ```bash
-   fly ssh console -a callback-web -C "wget -qO- http://sarvam-agent.internal:8082/health"
+   fly ssh console -a call-back -C "wget -qO- http://sarvam-agent.internal:8082/health"
    ```
-2. Open `https://callback-web.fly.dev` **on your phone** and allow the mic.
+2. Open `https://call-back.fly.dev` **on your phone** and allow the mic.
 3. Call Meera, talk for a minute and hang up. You should see a result, then her thoughts.
 4. Tap "Someone else?", describe a person, and check that their description appears.
 5. Edit that description, save it and call them.
@@ -199,17 +203,21 @@ fly releases --image -a sarvam-agent
 ## Look at real calls
 
 ```bash
-fly ssh sftp get -R /data/sessions ./agent/logs/prod_sessions -a sarvam-agent
-uv run --project agent python tools/inspector.py --dir ./agent/logs/prod_sessions
+python3 scripts/call_logs.py
 ```
 
-- Use a new folder name each time you download.
-- The files contain **what people said**, and nothing deletes them automatically. The folder above is ignored by git, so they won't be committed.
+This downloads the calls you don't have yet and opens them all in your browser. Run it again whenever you want newer ones.
+
+- Files are saved in `agent/logs/prod_sessions/`. They contain **what people said**, and nothing deletes them automatically, here or on the server. Git ignores the folder.
+- A call shows up once it has ended. If its debrief was still being written, the next run fetches the finished version.
+- **Open in LiveKit** takes you to that call in LiveKit's dashboard. There's audio only if **Agent observability** is on in your LiveKit project's settings, and LiveKit deletes it after 30 days.
+- It doesn't use any OpenAI, Sarvam or LiveKit credits.
+- `scripts/` is ignored by git too, so the script is only on the computer it was written on.
 - `DEV_TRACE` is off in production, so you'll see the conversation and the result, but not each step behind them.
 
 ## If something goes wrong
 
-Start with `fly logs -a sarvam-agent` or `fly logs -a callback-web`.
+Start with `fly logs -a sarvam-agent` or `fly logs -a call-back`.
 
 | What you see | Likely cause |
 |---|---|
@@ -243,7 +251,7 @@ Fly's prices on 29 Dec 2026, for machines that run all month:
 To pause, stop the machines. The storage is still billed:
 
 ```bash
-fly scale count 0 -a callback-web
+fly scale count 0 -a call-back
 fly scale count 0 -a sarvam-agent
 ```
 
@@ -252,6 +260,6 @@ To start again, deploy the agent and then the website.
 To remove everything for good, use the commands below. **This permanently deletes all saved calls**, so download them first if you want them:
 
 ```bash
-fly apps destroy callback-web
+fly apps destroy call-back
 fly apps destroy sarvam-agent
 ```
