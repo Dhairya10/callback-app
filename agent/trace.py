@@ -4,9 +4,9 @@ import json
 import logging
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from rich.console import Console
 from rich.markup import escape
@@ -23,13 +23,19 @@ def is_dev_trace_enabled() -> bool:
     return os.environ.get("DEV_TRACE", "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+MAX_LOG_LINES = 400
+
+
+def _utc_now(ago_s: float = 0.0) -> str:
+    return (datetime.now(timezone.utc) - timedelta(seconds=ago_s)).isoformat().replace("+00:00", "Z")
 
 
 class DevTracer:
     """
-    Developer-only observability tracer gated by `DEV_TRACE=1` (off in production).
+    `log` is always kept, and saved with the call: what the mic, the phone and the timers did, and when.
+    Fly keeps only its last lines, so this is what explains a silent call later. Never what was said.
+
+    The rest is for developers, gated by `DEV_TRACE=1` (off in production):
       1. Prints compact, color-coded step-by-step blocks to the terminal via `rich`.
       2. Appends full per-step I/O payloads to `<SESSION_LOG_DIR>/<session_id>.events.jsonl`
          for the local-only sidecar inspector (`tools/inspector.py`, never exposed to users).
@@ -48,12 +54,23 @@ class DevTracer:
         self._events_path = self.log_dir / f"{session_id}.events.jsonl"
         self._console = console or Console(highlight=False, soft_wrap=True)
         self._t0 = time.monotonic()
+        self.log: List[Dict[str, Any]] = []
 
         if self.enabled:
             try:
                 self.log_dir.mkdir(parents=True, exist_ok=True)
             except OSError:
                 pass
+
+    def _remember(self, name: str, detail: str = "", data: Optional[Dict[str, Any]] = None, ago_s: float = 0.0) -> None:
+        if len(self.log) >= MAX_LOG_LINES:
+            return
+        line: Dict[str, Any] = {"at": _utc_now(ago_s), "name": name}
+        if detail:
+            line["detail"] = detail
+        if data:
+            line["data"] = data
+        self.log.append(line)
 
     def _emit(self, event_type: str, data: Dict[str, Any], turn_index: Optional[int] = None) -> None:
         if not self.enabled:
@@ -189,17 +206,21 @@ class DevTracer:
         )
 
     def timer_event(self, name: str, detail: str = "") -> None:
+        self._remember(name, detail)
         if not self.enabled:
             return
         self._emit("timer", {"name": name, "detail": detail})
         self._print(f"  [dim][TIMER]  {name}{' · ' + detail if detail else ''}[/dim]")
 
-    def mic(self, name: str, detail: str = "") -> None:
-        """What happened to the player's mic. Also in the normal log, so it is there in production too."""
-        logger.info("mic %s: %s%s", self.session_id, name, f" ({detail})" if detail else "")
+    def mic(self, name: str, detail: str = "", data: Optional[Dict[str, Any]] = None, ago_s: float = 0.0) -> None:
+        """What happened to the player's mic and sound. Also in the normal log. `ago_s`: it happened a while back."""
+        self._remember(name, detail, data, ago_s)
+        extra = f" ({detail})" if detail else ""
+        extra += f" {json.dumps(data, ensure_ascii=False)}" if data else ""
+        logger.info("mic %s: %s%s", self.session_id, name, extra)
         if not self.enabled:
             return
-        self._emit("mic", {"name": name, "detail": detail})
+        self._emit("mic", {"name": name, "detail": detail, **({"data": data} if data else {})})
         self._print(f"  [dim][MIC]    {name}{' · ' + escape(detail) if detail else ''}[/dim]")
 
     def call_end(self, session: CallSession, reason: str, result_ms: int) -> None:

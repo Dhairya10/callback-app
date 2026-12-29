@@ -67,7 +67,9 @@ def rig(monkeypatch, tmp_path, settings):
     async def done():
         return None
 
+    settings.call.goodbye_pause_seconds = 0.1
     fake_session = SimpleNamespace(
+        user_state="listening",
         interrupt=lambda force=False: asyncio.ensure_future(done()),
         input=SimpleNamespace(set_audio_enabled=lambda _e: None),
     )
@@ -155,6 +157,74 @@ async def test_talking_over_the_goodbye_keeps_the_call_going(rig):
     assert not rig.agent._ending and not rig.agent._ended
 
 
+async def says_goodbye(agent, call, said="Okay bye", reply="Bye, take care."):
+    turn = call.add_player_text(said)
+    turn.segments.append(ReplySegment(generated=reply))
+    agent.replying_to = turn
+    await agent.tool_end_call(context())
+    call.add_heard_reply(reply)
+    await asyncio.sleep(0.02)  # the line is open now
+
+
+async def player_says(agent, text):
+    ctx = ChatContext.empty()
+    await agent.on_user_turn_completed(ctx, SimpleNamespace(text_content=text))
+    return [i.text_content for i in ctx.items]
+
+
+@pytest.mark.asyncio
+async def test_the_line_stays_open_for_a_moment_after_the_goodbye(rig):
+    await says_goodbye(rig.agent, rig.call)
+    assert not rig.agent._ended
+    await drain(rig.agent)
+    assert rig.agent._ended and rig.sent[0][0] == "call_ending"
+
+
+@pytest.mark.asyncio
+async def test_something_more_to_say_keeps_the_call_going(rig):
+    await says_goodbye(rig.agent, rig.call)
+    assert await player_says(rig.agent, "Wait, one more thing") == [prompt("after_goodbye")]
+    await drain(rig.agent)
+    assert not rig.agent._ending and not rig.agent._ended and rig.sent == []
+    rig.call.turns[-1].segments.append(ReplySegment(generated="Tell me."))
+    rig.call.add_heard_reply("Tell me.")
+    assert await player_says(rig.agent, "Can I take Friday off?") == []  # an ordinary call again
+
+
+@pytest.mark.asyncio
+async def test_a_bye_back_hangs_up_without_another_goodbye(rig):
+    await says_goodbye(rig.agent, rig.call)
+    await player_says(rig.agent, "Bye")
+    assert await rig.agent.tool_end_call(context()) is None
+    await drain(rig.agent)
+    assert rig.call.end_reason == "character_ended"
+    assert rig.call.transcript[-1] == {"who": "player", "text": "Bye", "turn": 2}
+
+
+@pytest.mark.asyncio
+async def test_it_waits_while_the_player_is_still_talking(rig, monkeypatch):
+    monkeypatch.setattr(agent_main, "NO_WORDS_AFTER_S", 0.1)
+    rig.agent.session.user_state = "speaking"
+    await says_goodbye(rig.agent, rig.call)
+    await asyncio.sleep(0.3)
+    assert not rig.agent._ended
+    rig.agent.session.user_state = "listening"  # it was only a cough
+    await drain(rig.agent)
+    assert rig.agent._ended
+
+
+@pytest.mark.asyncio
+async def test_words_said_over_the_goodbye_get_an_answer(rig):
+    asked = []
+    rig.agent.session.generate_reply = lambda instructions: asked.append(instructions)
+    rig.agent.on_words_over_goodbye("Hello")  # nobody is saying goodbye yet
+    rig.agent.begin_goodbye()
+    rig.agent.on_words_over_goodbye("Wait, I'm here")
+    await rig.agent.hang_up("no_response")
+    assert asked == [prompt("after_goodbye")] and not rig.agent._ending and not rig.agent._ended
+    assert rig.call.transcript[-1]["text"] == "Wait, I'm here"
+
+
 @pytest.mark.asyncio
 async def test_language_is_known_before_the_voice_starts():
     async def chunks():
@@ -198,6 +268,10 @@ async def test_silence_steps_end_in_one_goodbye(settings):
         timers.on_agent_listening()
         await asyncio.sleep(0.01)
     assert events == [("step", 1), ("step", 2), ("goodbye",)]
+    await timers.on_user_started_speaking()  # they came back just in time
+    timers.on_agent_listening()
+    await asyncio.sleep(0.01)
+    assert events[-1] == ("step", 1)
 
 
 @pytest.mark.asyncio
@@ -353,7 +427,13 @@ async def test_mic_log_explains_silence_without_what_was_said():
 
     session = SimpleNamespace(on=listen(on_session), input=SimpleNamespace(audio_enabled=True))
     room = SimpleNamespace(on=listen(on_room), local_participant=SimpleNamespace(register_rpc_method=listen(rpc)))
-    log_mic(session, room, SimpleNamespace(mic=lambda name, detail="": noted.append((name, detail))))
+    late = []
+    log_mic(
+        session,
+        room,
+        SimpleNamespace(mic=lambda name, detail="", data=None, ago_s=0.0: noted.append((name, detail))),
+        on_note=lambda: late.append(1),
+    )
 
     on_session["user_state_changed"](SimpleNamespace(old_state="listening", new_state="speaking"))
     on_session["user_state_changed"](SimpleNamespace(old_state="speaking", new_state="listening"))
@@ -371,6 +451,36 @@ async def test_mic_log_explains_silence_without_what_was_said():
         ("browser:page_hidden", ""),
         ("connection_lost", ""),
     ]
+    assert len(late) == 1
+
+
+@pytest.mark.asyncio
+async def test_what_the_phone_reports_is_saved_with_the_call(rig, tmp_path):
+    rpc, room = {}, SimpleNamespace(on=lambda _name: lambda fn: fn)
+    room.local_participant = SimpleNamespace(register_rpc_method=lambda name: lambda fn: rpc.setdefault(name, fn))
+    tracer = rig.agent.tracer  # DEV_TRACE is off, like on the server
+    rig.call.voice, rig.call.log = "ratan", tracer.log
+    log_mic(SimpleNamespace(on=room.on), room, tracer, on_note=rig.agent.save_late_note)
+
+    async def note(**body):
+        await rpc["mic_note"](SimpleNamespace(payload=json.dumps(body)))
+
+    await note(name="call_tapped", agoMs=4000, data={"idle_s": 50})
+    assert rig.store.read_record(SID) is None  # nothing to add to yet
+    rig.call.test_outcome = "too_little"
+    await rig.agent.finish_call("player_ended")
+    await note(
+        name="sound_check",
+        detail="end",
+        agoMs="soon",
+        data={"playing": True, "level": 0.1, "mic": "x" * 500, "NOT ok": 1, "nested": {"a": 1}, "bad": float("nan")},
+    )
+    inside = rig.store.read_record(SID)["internal"]
+    assert (inside["voice"], inside["face_id"]) == ("ratan", "meera")
+    first, last = inside["log"][0], inside["log"][-1]
+    assert first["name"] == "browser:call_tapped" and first["at"] < last["at"]
+    assert last["data"] == {"playing": True, "level": 0.1, "mic": "x" * 160}
+    assert "sound_check" not in json.dumps(rig.store.read_public(SID))
 
 
 # -- trace and inspector ----------------------------------------------------

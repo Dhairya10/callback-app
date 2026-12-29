@@ -20,7 +20,7 @@ The prompts and models are in [`agent/config.yaml`](../agent/config.yaml).
 - **Nothing is judged during the call.** A call with 12 replies makes 14 OpenAI requests: the hello, the 12 replies, and one read at the end.
 - **The color and headline show first,** as soon as the AI has written them. The moments follow in the same answer. If you tap before they're ready, you see the waiting screen.
 - **The changing faces while you wait are random.** They say nothing about how the call went. On the call itself, the portrait stays still.
-- **A call ends** when you tap End, they say goodbye, nobody speaks for about 35 seconds, or the connection is lost.
+- **A call ends** when you tap End, you have both said goodbye, nobody speaks for about 35 seconds, or the connection is lost.
 - **Your quotes in the debrief are your own words**, not rewritten by AI. Hindi is only changed to English letters, by Sarvam.
 - **If too little was said to judge**, you see "Meera was just getting started." and there is no debrief.
 - **A green result has no trick.**

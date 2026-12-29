@@ -113,9 +113,14 @@ class CallbackVoiceAgent(Agent):
         self.timers: Optional[CallTimers] = None
 
         self._tasks: set[asyncio.Task[Any]] = set()
-        self._ending = False  # somebody is saying goodbye
+        # Saying goodbye. Until `_ended`, the player can still say something, and then the call goes on.
+        self._ending = False
+        self._line_open = False  # the goodbye was said, and we wait a moment before hanging up
+        self._said_over_goodbye = ""
+        self._answering_goodbye: Optional[TurnRecord] = None  # what the player said after the goodbye
         self._ended = False
         self._goodbye_heard = asyncio.Event()
+        self._saved = False
         self._nudged = False
 
         # The turn the character is answering. None while they say hello or a check-in.
@@ -176,11 +181,26 @@ class CallbackVoiceAgent(Agent):
             self._quiet_since = None
 
     async def on_user_turn_completed(self, turn_ctx: Any, new_message: Any) -> None:
-        if self._ending or self._ended:
+        if self._ended or (self._ending and not self._line_open):
             raise StopResponse()
         said = message_text(new_message)
         if not said:
             raise StopResponse()
+        turn = self._take_turn(said)
+        if turn is self._answering_goodbye:
+            turn_ctx.add_message(role="system", content=prompt("after_goodbye"))
+
+        if self.call.wrap_up_due and not self._nudged:
+            # Apart from the note after a goodbye, the only thing code ever tells them. It stays in their memory, so once is enough.
+            self._nudged = True
+            nudge = prompt("wrap_up_nudge")
+            turn_ctx.add_message(role="system", content=nudge)
+            memory = self.chat_ctx.copy()
+            memory.add_message(role="system", content=nudge)
+            await self.update_chat_ctx(memory)
+
+    def _take_turn(self, said: str) -> TurnRecord:
+        """Write down what they said, and get ready to answer it."""
         self._turn_ended_at = time.perf_counter()
         if self.timers:
             self.timers.cancel_silence_timers()
@@ -191,15 +211,11 @@ class CallbackVoiceAgent(Agent):
         self.replying_to = turn
         turn.turn_e2e_ms = turn.first_sentence_ms = None
         self.tracer.stt(turn.turn_index, turn.user_raw, turn.silence_before_s)
-
-        if self.call.wrap_up_due and not self._nudged:
-            # The only thing code ever tells them during a call. It stays in their memory, so once is enough.
-            self._nudged = True
-            nudge = prompt("wrap_up_nudge")
-            turn_ctx.add_message(role="system", content=nudge)
-            memory = self.chat_ctx.copy()
-            memory.add_message(role="system", content=nudge)
-            await self.update_chat_ctx(memory)
+        if self._ending:
+            self._ending = self._line_open = False
+            self._answering_goodbye = turn
+            self.tracer.timer_event("spoke_after_goodbye", f"turn {turn.turn_index}")
+        return turn
 
     # -- the reply -----------------------------------------------------------
 
@@ -247,13 +263,15 @@ class CallbackVoiceAgent(Agent):
             # The player talked over the goodbye, so the call isn't over. Hear them out.
             self.tracer.tool_call(turn.turn_index if turn else None, "end_call", accepted=False)
             return None
-        self._ending = True
-        if self.timers:
-            self.timers.mark_ending()
+        self.begin_goodbye()
         self.tracer.tool_call(turn.turn_index if turn else None, "end_call")
 
         await context.wait_for_playout()
         if turn is not None and turn.npc_raw:
+            self.spawn(self.hang_up("character_ended"), "hang-up")
+            return None
+        if turn is not None and turn is self._answering_goodbye:
+            # They only said "bye" back. Both have said it now, so there is nothing to add.
             self.spawn(self.finish_call("character_ended"), "finish-call")
             return None
 
@@ -265,10 +283,41 @@ class CallbackVoiceAgent(Agent):
                 await asyncio.wait_for(self._goodbye_heard.wait(), timeout=GOODBYE_WAIT_S)
             except asyncio.TimeoutError:
                 pass
-            await self.finish_call("character_ended")
+            await self.hang_up("character_ended")
 
         self.spawn(after_goodbye(), "finish-after-goodbye")
         return prompt("say_goodbye")
+
+    def begin_goodbye(self) -> None:
+        self._ending = True
+        self._line_open = False
+        self._said_over_goodbye = ""
+        if self.timers:
+            self.timers.cancel_silence_timers()
+
+    def on_words_over_goodbye(self, said: str) -> None:
+        """LiveKit doesn't ask for a reply to what is said over a goodbye, so `hang_up` does."""
+        if self._ending and not self._ended and said:
+            self._said_over_goodbye = f"{self._said_over_goodbye} {said}".strip()
+
+    async def hang_up(self, reason: str) -> None:
+        """
+        The goodbye has been said. Keep the line open a moment, so its last word is heard and the player
+        can still say something. If they do, the character answers and decides again.
+        """
+        self._line_open = True
+        quiet_until = time.monotonic() + self.settings.call.goodbye_pause_seconds
+        while self._line_open and not self._ended:
+            if self._said_over_goodbye:
+                self._take_turn(self._said_over_goodbye)
+                self.session.generate_reply(instructions=prompt("after_goodbye"))
+                return
+            if self.session.user_state == "speaking":
+                quiet_until = max(quiet_until, time.monotonic() + NO_WORDS_AFTER_S)  # their words come a little later
+            elif time.monotonic() >= quiet_until:
+                await self.finish_call(reason)
+                return
+            await asyncio.sleep(0.05)
 
     # -- after the call ------------------------------------------------------
 
@@ -303,9 +352,15 @@ class CallbackVoiceAgent(Agent):
             self.telemetry.capture_call_completed(call)
             self.telemetry.flush()
 
+    def save_late_note(self) -> None:
+        """The phone's last report can arrive after the call was saved."""
+        if self._saved:
+            self._save()
+
     def _save(self) -> None:
         try:
             self.store.save(self.call, self.settings)
+            self._saved = True
         except Exception as exc:
             logger.error("Could not save %s: %s", self.call.session_id, exc)
 
@@ -379,6 +434,7 @@ async def run_rehearsal_call(ctx: JobContext, settings: Settings, meta: Dict[str
     letters = Transliterator({"Mira": "Meera", "mira": "Meera"} if sheet.id == "meera" else None)
     store = SessionStore()
     tracer = DevTracer(session_id=call.session_id, log_dir=store.log_dir)
+    call.voice, call.log = voice.speaker, tracer.log
 
     agent = CallbackVoiceAgent(
         ctx=ctx,
@@ -418,10 +474,10 @@ async def run_rehearsal_call(ctx: JobContext, settings: Settings, meta: Dict[str
     async def _silence_goodbye() -> None:
         async def go() -> None:
             await agent.say_line(sheet.lines["goodbye"], allow_interruptions=False)
-            await agent.finish_call("no_response")
+            await agent.hang_up("no_response")
 
         if not agent._ending:
-            agent._ending = True
+            agent.begin_goodbye()
             agent.spawn(go(), "silence-goodbye")
 
     async def _connection_lost() -> None:
@@ -438,7 +494,7 @@ async def run_rehearsal_call(ctx: JobContext, settings: Settings, meta: Dict[str
         on_timer_event=tracer.timer_event,
     )
     agent.timers = timers
-    log_mic(session, ctx.room, tracer)
+    log_mic(session, ctx.room, tracer, on_note=agent.save_late_note)
 
     @ctx.room.local_participant.register_rpc_method("end_call")
     async def _on_end(_data: Any) -> str:
@@ -463,13 +519,16 @@ async def run_rehearsal_call(ctx: JobContext, settings: Settings, meta: Dict[str
         elif state == "listening":
             if agent._quiet_since is None:
                 agent._quiet_since = time.monotonic()
-            timers.on_agent_listening()
+            if not agent._ending:
+                timers.on_agent_listening()
 
     @session.on("conversation_item_added")
     def _on_item(ev: Any) -> None:
         item = getattr(ev, "item", None)
         if getattr(item, "role", None) == "assistant":
             agent.on_reply_heard(message_text(item), bool(getattr(item, "interrupted", False)))
+        elif getattr(item, "role", None) == "user":
+            agent.on_words_over_goodbye(message_text(item))
 
     @ctx.room.on("participant_disconnected")
     def _on_left(_p: Any) -> None:

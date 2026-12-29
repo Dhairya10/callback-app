@@ -102,7 +102,7 @@
   "create": {
     "intro": "Tell us about them on a quick call.",
     "introDetail": "A few easy questions. It takes about a minute.",
-    "writing": "Writing down what you told us",
+    "writing": "Writing down what you told us…",
     "failed": "We couldn’t create them this time."
   },
 

@@ -35,7 +35,7 @@ These win wherever the wireframe notes or [callback-v2-gameplay.md](./callback-v
 | **One bad line** | The first hurtful line makes them go cold, and it can be repaired. Hurting them again is a no | — |
 | **Result matches the call** | It is judged from what was actually said, and never changed afterwards | — |
 | **Getting less than you asked** | Agreed to something specific = Green. Main thing still open = Amber. Accepting what you'd have got anyway = Red | "only a part" under Amber in `e1`, `k1` |
-| **When a call ends** | The character's LLM judges it in the moment. No minimum length, no fixed count of repeats | — |
+| **When a call ends** | The character's LLM judges it in the moment, and lets the player finish first: "thanks" isn't a goodbye. After their goodbye the line stays open for 1.5 s. No minimum length, no fixed count of repeats | — |
 | **Short calls** | There is no 1-minute rule. `RESULT_SHORT` shows only when too little was said to judge | `e7`, `ResultShort` copy |
 | **Editing a character** | A new name or avatar makes no AI call. New text changes only what it affects | `c7` ("writes the hidden sheet again") |
 
@@ -151,13 +151,13 @@ flowchart TD
    - **Start screen (`CreateStart`, Note `c0`):** Tapping `Someone else?` shows `"Tell us about them on a quick call."`, `"A few easy questions. It takes about a minute."`, a Back arrow and a green call button. Nothing connects and the mic isn't asked for until the green button is tapped. The button then turns red (`0.4s`) and becomes End. If connecting takes over a second, the small line says `"Calling…"`.
    - **Entry:** The green button skips `Countdown` and `Ringtone` completely—requests mic (`"Allow your mic to talk"`), mints `/api/token` with `mode: "create"`, connects to the LiveKit room, and **the app speaks first**: `"So, who do you want to talk about?"`
    - **Layout (`#262624` background):**
-     - Big `h1[aria-live="polite"]` (`Newsreader 64px` when `<= 28` chars, `52px` when longer): shows **word-for-word what the app is currently saying, in English letters** (updated via `creator_prompt` RPC). **Never** shows the player's own transcript or captured notes (`c1`, `s2`).
+     - Big `h1[aria-live="polite"]` (`Newsreader 40px` when `<= 28` chars, `32px` up to 70, `28px` when longer. This replaces the wireframe's 64/52px): shows **word-for-word what the app is currently saying, in English letters** (updated via `creator_prompt` RPC). **Never** shows the player's own transcript or captured notes (`c1`, `s2`).
      - **5 white vertical equalizer bars (`#F2F2F0`, `6px` wide):** Driven at `60fps` by Web Audio `AnalyserNode` RMS energy across `max(localMicLevel, remoteAgentLevel)` so the bars animate cleanly whenever *either* the app or the player speaks.
      - **In-call status slot** (below `h1`, hidden when healthy): Reuses standard mic/connection messages (`g4`).
      - **Bottom control:** `72×72` `#D93D42` round End button (`aria-label="End the call"`, no text label beneath, **no confirmation sheet**).
    - **Transition out:**
-     - **The friend says goodbye first (`creator_closing` in `agent/config.yaml`):** `"Thanks, that's all I need. Next you'll see what I wrote down, and you can change anything. Bye!"` The worker starts writing the character while this line plays.
-     - **The call ends the moment the line does:** the worker sends the `creator_ended` RPC, the browser leaves the call and `CREATE_REVIEW` opens straight away. There is no separate waiting screen. Until `character_created` arrives (with `:8082` HTTP fallback), that screen shows grey lines where the text will be, and its buttons wait.
+     - **The friend says goodbye first (`creator_closing` in `agent/config.yaml`):** `"Okay, I've got a good picture of them. Next, you'll see what I wrote. If I got something wrong, just fix it. Bye!"` The worker starts writing the character while this line plays.
+     - **The call ends the moment the line does:** the worker sends the `creator_ended` RPC, the browser leaves the call and the character's screen opens straight away. There is no separate waiting screen: it fills in as the AI writes (`character_progress` RPC). First the six avatars change at random over `"Writing down what you told us…"`, then their own avatar and name appear, then the description, sentence by sentence. The pencil and buttons appear with the finished text (`character_created`, with `:8082` HTTP fallback).
      - Tapping `End`, or losing the connection, after saying at least one phrase about a person opens the same screen without the goodbye. Tapping `End` during the goodbye cuts it short.
      - **If the text can't be made (`c3`):** show `"We couldn’t create them this time."` with `Try again`. The conversation is kept, so nobody has to say it twice. The worker saves it to `store.py` before synthesis, and `Try again` re-runs synthesis from there.
      - If the user tapped `End` having said **nothing about anyone**, `character_created` returns `{ empty: true }` (or client aborts pre-pickup) → returns straight to `HOME` with nothing saved (`c3`).
@@ -269,7 +269,7 @@ flowchart LR
 
 2. **Creator Interview Prompt Rules (`c10`, `c2`, `c3`, `sc1`):**
    - **Fixed opening line:** `"So, who do you want to talk about?"`
-   - **4 things to learn, in any order** (a chat, not a form: follow up on what they just said first, never "Got it", never 2 questions at once; mirror the player's English/Hindi mix):
+   - **4 things to learn, in any order** (a chat, not a form: follow up on what they just said first, one short sentence at a time, never repeating what they said, never "Got it", never 2 questions at once; mirror the player's English/Hindi mix):
      1. **Name:** what you call them (*must-have*; if player says `"my boss"`, ask `"What do you call them?"`; if still none, move on without a name).
      2. **Who:** who they are to you (*must-have*).
      3. **What they're like:** friendly, strict, busy, anything (`"I don't know"` → `"No problem."` and move on; if vague like `"strict"`, follow up, like `"Strict how?"`).
@@ -279,17 +279,17 @@ flowchart LR
      - Never ask `"man or woman?"` (use `"she"`/`"he"` only if stated or unambiguous from the name; otherwise use their name or `"they"`).
      - Never ask how they react in hard talks, how they get out of things, why they act that way, or what happened last time (unless the player volunteers a story on their own).
    - **Completion & Safety:**
-     - Once `{name, who, and 2–3 specific details}` are known, ask **once in the whole call** if there is anything else, in its own words → take the answer, and invoke `@function_tool` `complete_intake()`, which says the goodbye (`creator_closing`, §2.3).
+     - Once `{name, who, and 2–3 specific details}` are known, ask **once in the whole call** if there is anything else, in a few words → take the answer, and invoke `@function_tool` `complete_intake()`, which says the goodbye (`creator_closing`, §2.3).
      - Hard ceiling of **6 questions maximum**—after 6 questions, wrap up immediately with the same goodbye
      - **Content refusal (`c3`):** If the subject isn't a person you could have a hard talk with, or is abusive/sexual, invoke `reject_subject()` to politely decline and ask if there is someone else.
 
 3. **Early-End Partial Capture & Single-Call Synthesis (`c3`, `c4`, `c9`, `k7`):**
    - Tracks both committed turns and `_latest_partial_stt` (from Sarvam's live interim transcript stream). On early `end_call` RPC or unrecovered disconnect, appends any trailing half-sentence to the transcript.
    - If zero words about a person were spoken, sends `character_created` `{ "empty": true }` (browser returns to `HOME`).
-   - Otherwise makes **one** `gpt-6.3-astra` call that returns:
+   - Otherwise makes **one** `gpt-6.3-astra` call, read as it is written (the hidden sheet comes last, so the player never waits for it), that returns:
      1. **`description`** (`CreateReview` body): Plain sentences in the player's own words, English letters only—**only** what the player said, never AI inventions.
      2. **`name`** (`"Neha"`, or role `"Teammate"` if unnamed, or `"No name yet"`), **`role_label`** (`"Teammate"` for `Home` contact title `"Neha (Teammate)"`), and **`home_line`** (`<= 32` chars, what they're like, never a topic: `"Loves a joke, takes the credit"`).
-     3. **`gender`** (`"woman" | "man" | "unclear"`, inferred strictly in order: (a) pronouns/kinship/Hindi verb endings like `"bolti hai"` / `"bolta hai"`, (b) unambiguous name; **never** from role alone like `"my boss"` and **never** from the player's voice) and **`age`** (`"young" | "middle-aged" | "older" | "unclear"` — **only** if explicitly stated like `"grandfather"` or `"fresh out of college"`, else `"unclear"`).
+     3. **`gender`** (`"woman" | "man" | "unclear"`, inferred strictly in order: (a) pronouns/kinship/Hindi verb endings like `"bolti hai"` / `"bolta hai"`, (b) unambiguous name; **never** from role alone like `"my boss"` and **never** from the player's voice) and **`age`** (`"young" | "middle-aged" | "older" | "unclear"` — the best guess from everything said: a boss is probably middle-aged. What the player says about age always wins).
      4. **`hidden_sheet`** (working from **both** `description` and the full intake conversation, enforcing **`NOT TOO NICE`** so the person is never easier than described):
         - `how_they_talk` and `sample_lines` (4–5 short lines, style only; characters saved before Dec 28 don't have these until they are edited or created again)
         - `when_brought_up` (what they do first when an issue is raised, e.g., laughs it off)
@@ -302,8 +302,8 @@ flowchart LR
         - `life_facts` (3 consistent facts)
    - **Deterministic Python Face Assignment (`pick_avatar_face()`, Note `c9` — code picks, NEVER the LLM):**
      - `gender` & `age` both clear → exact matching face from the 6 (`woman_young`, `woman_middle`, `woman_older`, `man_young`, `man_middle`, `man_older`).
-     - `age == "unclear"` → random face of `gender`, excluding `used_face_ids` (passed from `localStorage` via `/api/token`) when unused faces remain.
-     - `gender == "unclear"` → random face across all 6, or across the two of that age when the age is clear (excluding `used_face_ids` when possible), and `description` uses `"they"`.
+     - `age == "unclear"` → middle-aged.
+     - `gender == "unclear"` → a woman or a man of that age at random (skipping `used_face_ids`, passed from `localStorage` via `/api/token`, when possible), and `description` uses `"they"`.
    - Encrypts `hidden_sheet` into `sealedSheet` (AES-256-GCM with its own `SHEET_SECRET`, so changing LiveKit keys never breaks saved characters) so hidden worries and unlock levers are **never** readable in the UI or DevTools, persists public recovery slice to `store.py` (`:8082`), and dispatches `character_created` RPC. The payload also carries `intake` (the player's side and the app's side of the conversation), saved in `localStorage` with the character so later edits can use it. `DELETE` removes it too (`c12`).
    - The sheet never contains the character's name or gender. Both, including Hindi verb forms, are added at call time from the saved name and `faceId`, so changing either needs no AI call.
 
@@ -349,8 +349,11 @@ Every rehearsal call is an ordinary phone call. The prompt ([agent/config.py](..
 - **Call ends while they are cold and have said no:** Red, as in `DebriefPapa`.
 
 #### How Calls End (the character's LLM decides)
-The character decides when the conversation is over, the way a person would, then says a short goodbye and calls `end_call`. The prompt says only this: wrap up when the conversation feels done or is going round in circles, never because of a pause, and hang up at once if they are abused.
-Two technical safeguards stay in code, because nobody may be there: the existing silence steps (check-in, second check-in, goodbye after about `35s`), and one nudge to wrap up naturally at 20 minutes. It is the only thing code ever tells them during a call.
+The character decides when the conversation is over, the way a person would. The prompt (`ENDING THE CALL`) says: "thanks" or "okay" isn't a goodbye. If it feels done, say you're about to go and let them answer. Once they've said bye, say a clear goodbye and call `end_call`. Never because of a pause. If they are abused, they can hang up at once, but say so.
+
+**After the goodbye the line stays open** for `goodbye_pause_seconds` (`1.5`), so its last word is heard and the player can still speak (`hang_up` in [`agent/main.py`](../agent/main.py)). If they do, even over the goodbye, the character gets one note (`after_goodbye`): if it was only a "bye" back, hang up without another goodbye, otherwise answer and the call goes on. The goodbye after a long silence works the same way.
+
+Two technical safeguards stay in code, because nobody may be there: the existing silence steps (check-in, second check-in, goodbye after about `35s`), and one nudge to wrap up naturally at 20 minutes. That nudge and the note above are the only things code ever tells them during a call.
 
 #### Knowing When the Player Has Finished
 LiveKit's cloud end-of-turn detector listens for whether the player *sounds* finished, so a pause to think isn't answered (`turns:` in [`agent/config.yaml`](../agent/config.yaml)). Finished: reply after `0.6s`. Not finished: wait up to `2s`.
@@ -359,8 +362,11 @@ LiveKit's cloud end-of-turn detector listens for whether the player *sounds* fin
 - **The local backup model is off:** it needs over 300 MB, and the server has 512 MB.
 - **Early start:** the reply is written while the app is still waiting to be sure they've finished, and thrown away if they go on. Nothing is spoken, remembered or acted on early. Speech recognition sends the words after `0.25s` of silence (`vad_min_silence_ms`); at `0.35s` they came too late to help, and at `0.15s` sentences got chopped.
 
-#### Explaining a "Can You Hear Me?"
-- **Mic log (`log_mic` in [`agent/rtc_utils.py`](../agent/rtc_utils.py)):** when speech starts and stops, a voice heard with no words, a lost connection, and mic or page changes the browser reports (`mic_note` RPC). It never holds what was said, and changes nothing about the call. With `DEV_TRACE=1` it is also in the inspector.
+#### Explaining a Silent Call or a "Can You Hear Me?"
+- **The mic is opened once, before the ringing, and kept for the whole call** (`openMic` in [`web/lib/voice.ts`](../web/lib/voice.ts)). A phone moves its sound when the mic opens. It used to be opened again while the ringtone played, and some calls on Bluetooth earphones were silent.
+- **Phone log ([`web/lib/phoneLog.ts`](../web/lib/phoneLog.ts)):** the browser notes each step (tapped, mic open, ringing, connected, voice arrived, playing or blocked), the time since the last call, and device and page changes. A `sound_check` 4 s in, 12 s in and at the end says whether the voice was playing, whether there was sound in it, and which mic and speakers the phone had.
+- **Saved with the call:** the agent adds when speech starts and stops, a voice heard with no words, a lost connection and its own timers (`DevTracer.log`), and saves it all as `internal.log`, next to the voice and avatar. It never holds what was said, and never reaches a browser. `scripts/call_logs.py` shows it and marks calls with a sound problem.
+- **After unlocking the phone,** the app starts the voice again if the browser paused it. LiveKit restarts the mic. While it is locked, there is no sound.
 - **Screen stays on:** the web app asks the browser to keep the screen on during a call and while creating a character ([`useKeepScreenOn.ts`](../web/hooks/useKeepScreenOn.ts)). It can't stop someone pressing the lock button.
 
 #### Speech, Language, 3-Way Player Gender & Configurable Per-Avatar Voice Map
@@ -445,13 +451,15 @@ Code maps each outcome to its color, so the two can never disagree. Call length 
 
 | Mode | Direction | RPC Method | Payload | UI Behavior |
 |---|---|---|---|---|
-| `create` | Agent → Web | `creator_prompt` | `{"text": "What’s Neha like?"}` | Updates `Create` `64px`/`52px` Newsreader `h1` word-for-word as TTS speaks |
+| `create` | Agent → Web | `creator_prompt` | `{"text": "What’s Neha like?"}` | Updates the `Create` `h1` word-for-word as TTS speaks |
+| `create` | Agent → Web | `creator_ended` | `{}` | The goodbye is over: leaves the call and opens the character's screen |
+| `create` | Agent → Web | `character_progress` | `{"name", "faceId", "description"}` | Everything written so far. Fills in that screen |
 | `create` | Agent → Web | `character_created` | `{"empty": false, "character": {"id", "name", "contactTitle", "homeLine", "description", "faceId", "gender", "sealedSheet", "intake"}}` or `{"failed": true}` | Auto-saves to `localStorage` & opens `CREATE_REVIEW` (or `HOME` if `empty: true`, or the `Try again` message if `failed: true`) |
 | `both` | Agent → Web | `no_sound` | `{"active": true \| false}` | Toggles `"We can’t hear you. Check your mic."` |
-| `both` | Web → Agent | `mic_note` | `{"name": "page_hidden", "detail": ""}` | None. Only written to the mic log |
+| `both` | Web → Agent | `mic_note` | `{"name": "sound_check", "detail": "4 s in", "data": {…}, "agoMs": 0}` | None. Only saved in the call's log |
 | `both` | Web → Agent | `end_call` | `{}` | On `create`: immediate wrap with partial STT; On `call`: the one read of the transcript |
 | `call` | Agent → Web | `call_started` | `{"startedAtMs": 1766...}` | Stops ringtone, starts `00:00` count-up timer |
-| `call` | Agent → Web | `call_ending` | `{"durationSec"}` | Sent the moment the call is over, whoever ended it. Shows `"Call ended · MM:SS"` while the AI reads the call |
+| `call` | Agent → Web | `call_ending` | `{"durationSec"}` | Sent the moment the call is over, whoever ended it (after the pause that follows a goodbye). Shows `"Call ended · MM:SS"` while the AI reads the call |
 | `call` | Agent → Web | `call_ended` | `{"outcome", "color", "headline", "durationSec", "debriefEligible"}` | Sent as soon as the outcome and headline are written. Paints `#0F2E26` / `#38280C` / `#3A1214` + `<= 40c` headline |
 | `call` | Agent → Web | `debrief_ready` / `debrief_failed` | `{"moments", "nextTimeTrick"}` / `{}` | Morphs `WAIT_REACT` → `DEBRIEF` (or `WAIT_FAILED`). `debrief_failed` without a `call_ended` before it means there is no result either |
 
@@ -471,7 +479,7 @@ Code maps each outcome to its color, so the two can never disagree. Call length 
 3. **API Routes (`/api/token`, `/api/character/edit`, `/api/character/retry`, `/api/debrief/[sessionId]`, `/api/settings`):** Dual-mode token minting + `:8082` edit/recovery proxies. `/api/settings` gets only the trick replay pause from the agent (`GET /app-settings`); prompts and hidden sheets never reach the browser.
 
 ### 6.3 Automated Tests & 3×3 Multi-Topic Acceptance Suite (`tests/` & `scripts/`)
-- **`tests/test_creator.py`:** Deterministic `pick_avatar_face()` matrix (`gender` × `age` × `used_face_ids` skip logic), `<= 32c` `home_line` check, early-End partial-utterance preservation, 0-word empty abort, `sealedSheet` AES-256-GCM roundtrip, and `CreateEdit`: name or avatar change makes no LLM call, a text change leaves unaffected fields identical, deleted text does not come back.
+- **`tests/test_creator.py`:** Deterministic `pick_avatar_face()` matrix (`gender` × `age` × `used_face_ids` skip logic), `<= 32c` `home_line` check, early-End partial-utterance preservation, the name, face and text arriving in order while they are written, 0-word empty abort, `sealedSheet` AES-256-GCM roundtrip, and `CreateEdit`: name or avatar change makes no LLM call, a text change leaves unaffected fields identical, deleted text does not come back.
 - **`tests/test_conversation.py`:** no script or private note in the prompt, no assumed topic, greeting never guesses why they called, split STT turns count as one, an interrupted reply is saved as heard.
 - **`tests/test_debrief.py`:** the whole call goes in numbered, the result is out before the moments are written, one more try only before the headline, slow and broken answers, color only from the outcome, real quotes only, and the real OpenAI library against a fake local server.
 - **`scripts/check_debrief.py` (paid):** runs the real `debrief` prompt on saved calls, one request each. It shows the count and asks before it sends anything.

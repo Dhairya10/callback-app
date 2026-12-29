@@ -183,14 +183,19 @@ Restart both local programs afterwards. Leave the name in the two `fly.toml` fil
 
 | You changed | Run |
 |---|---|
-| `agent/config.yaml` or anything in `agent/` | `(cd agent && fly deploy)` |
-| `web/copy.json` or anything in `web/` | `(cd web && fly deploy --ha=false)`, plus any optional settings |
+| `agent/config.yaml` or anything in `agent/` | `scripts/deploy.sh agent` |
+| `web/copy.json` or anything in `web/` | `scripts/deploy.sh web`, plus any optional settings |
+| Both | `scripts/deploy.sh` |
 | A key | `fly secrets set NAME=value -a <app>`, which restarts the app |
 
-If you changed both folders, deploy the agent first. A mistake in `config.yaml` stops the agent from starting, so run the tests before you deploy:
+The script runs the free tests, warns you if somebody seems to be on a call, asks before it deploys, and checks that the new version is up.
+
+**Without the script** (`scripts/` is ignored by git, so it's only on the computer it was written on), run the same steps yourself, agent first:
 
 ```bash
 uv run --project agent pytest -c agent/pyproject.toml tests -q
+(cd agent && fly deploy --ha=false)
+(cd web && fly deploy --ha=false)
 ```
 
 **Go back to an earlier version.** Find its image, then deploy that:

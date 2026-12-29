@@ -1,25 +1,40 @@
 "use client";
 
-import { Room, RoomEvent, Track, TrackEvent, type RemoteTrack, type RpcInvocationData } from "livekit-client";
+import {
+  Room,
+  RoomEvent,
+  Track,
+  createLocalAudioTrack,
+  type LocalAudioTrack,
+  type RemoteTrack,
+  type RpcInvocationData,
+} from "livekit-client";
 import { copy } from "./copy";
+import type { PhoneLog } from "./phoneLog";
 
-/** What both voice sessions share: the mic check, the room, and the messages. */
+/** What both voice sessions share: the mic, the room, and the messages. */
 
 export const MESSAGES = { ...copy.callProblems, calling: copy.call.calling };
 
 export type MicProblem = "blocked" | "missing";
 
-/** Ask for the mic before opening a room. Null means it's allowed. */
-export async function checkMic(): Promise<MicProblem | null> {
+/**
+ * Open the mic once, before the ringing, and keep it for the whole call. A phone moves all its sound when
+ * the mic opens, and calls went silent when that happened while the ringtone was playing.
+ * Whoever opens it has to stop it.
+ */
+export async function openMic(): Promise<LocalAudioTrack | MicProblem> {
   if (!navigator.mediaDevices?.getUserMedia) return "missing";
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    stream.getTracks().forEach((t) => t.stop());
-    return null;
+    return await createLocalAudioTrack();
   } catch (err) {
     const name = err instanceof Error ? err.name : "";
     return name === "NotFoundError" || name === "DevicesNotFoundError" ? "missing" : "blocked";
   }
+}
+
+export async function shareMic(room: Room, mic: LocalAudioTrack): Promise<void> {
+  await room.localParticipant.publishTrack(mic, { source: Track.Source.Microphone });
 }
 
 export interface TokenResponse {
@@ -48,15 +63,20 @@ export async function requestToken(body: Record<string, unknown>): Promise<Token
 export type RpcHandler = (payload: Record<string, unknown>) => void;
 
 /** A room that plays the agent's voice and passes its messages on. */
-export function createVoiceRoom(handlers: Record<string, RpcHandler>, onVoice?: (track: RemoteTrack) => void): Room {
+export function createVoiceRoom(
+  handlers: Record<string, RpcHandler>,
+  log: PhoneLog,
+  onVoice?: (track: RemoteTrack) => void
+): Room {
   const room = new Room({ adaptiveStream: false, dynacast: false, stopLocalTrackOnUnpublish: true });
+  log.watchRoom(room);
   room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
     if (track.kind !== Track.Kind.Audio) return;
     const el = track.attach();
     el.setAttribute("playsinline", "true");
     el.style.display = "none";
     document.body.appendChild(el);
-    void el.play().catch(() => {});
+    log.playVoice(track, el);
     onVoice?.(track);
   });
   room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => track.detach().forEach((el) => el.remove()));
@@ -73,33 +93,6 @@ export function createVoiceRoom(handlers: Record<string, RpcHandler>, onVoice?: 
     });
   }
   return room;
-}
-
-/**
- * Tell the agent's log what the browser did to the mic, to explain a "can you hear me?" later.
- * Call it once the mic is on. Never what was said, and a note that doesn't arrive is simply lost.
- */
-export function noteMicChanges(room: Room): void {
-  const note = (name: string, detail = "") => {
-    const agent = Array.from(room.remoteParticipants.values())[0];
-    if (!agent) return;
-    void room.localParticipant
-      .performRpc({ destinationIdentity: agent.identity, method: "mic_note", payload: JSON.stringify({ name, detail }) })
-      .catch(() => {});
-  };
-
-  const track = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track;
-  track?.on(TrackEvent.AudioSilenceDetected, () => note("mic_silent"));
-  track?.on(TrackEvent.UpstreamPaused, () => note("mic_paused"));
-  track?.on(TrackEvent.UpstreamResumed, () => note("mic_resumed"));
-  track?.on(TrackEvent.Ended, () => note("mic_ended"));
-  room.on(RoomEvent.ActiveDeviceChanged, (kind) => note("device_changed", kind));
-  room.on(RoomEvent.Reconnected, () => note("reconnected"));
-
-  // A locked phone or another app in front hides the page, and the browser may then stop the mic.
-  const onVisibility = () => note(document.hidden ? "page_hidden" : "page_visible");
-  document.addEventListener("visibilitychange", onVisibility);
-  room.once(RoomEvent.Disconnected, () => document.removeEventListener("visibilitychange", onVisibility));
 }
 
 /** Silence both sides at once, but stay in the room for the result. */

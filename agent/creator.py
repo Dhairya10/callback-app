@@ -10,7 +10,8 @@ import logging
 import random
 import re
 import time
-from typing import Any, AsyncIterable, Dict, List, Optional
+from contextlib import aclosing
+from typing import Any, AsyncIterable, Callable, Dict, List, Optional
 
 from livekit import rtc
 from livekit.agents import Agent, AgentSession, JobContext, ModelSettings, RunContext, function_tool
@@ -27,8 +28,8 @@ from .config import (
     fixed_line,
     prompt,
 )
-from .guard import TransliterateFn, ensure_roman
-from .llm_json import JsonCaller, ask_json
+from .guard import TransliterateFn, ensure_roman, has_devanagari
+from .llm_json import JsonCaller, TextStreamer, ask_json, safe_parse_json, stream_text
 from .rtc_utils import (
     MAX_RPC_BYTES,
     Voice,
@@ -65,13 +66,11 @@ def pick_avatar_face(
     used_face_ids: Optional[List[str]] = None,
     rng: Optional[random.Random] = None,
 ) -> str:
-    """Exact face if both are clear. Otherwise a random one that fits, avoiding faces already used."""
-    pool = [f for f in FACE_IDS if gender not in ("woman", "man") or f.startswith(f"{gender}_")]
-    suffix = {"young": "young", "middle-aged": "middle", "older": "older"}.get(age)
-    if gender in ("woman", "man") and suffix:
+    """Middle-aged if the age is unknown. A woman or a man at random if that is unknown, avoiding faces already used."""
+    suffix = {"young": "young", "older": "older"}.get(age, "middle")
+    if gender in ("woman", "man"):
         return f"{gender}_{suffix}"
-    if suffix:
-        pool = [f for f in pool if f.endswith(suffix)]
+    pool = [f for f in FACE_IDS if f.endswith(suffix)]
     fresh = [f for f in pool if f not in set(used_face_ids or [])]
     return (rng or random).choice(fresh or pool)
 
@@ -84,6 +83,15 @@ def fit_line(text: Any, limit: int, fallback: str = "") -> str:
     cut = clean[: limit + 1].rsplit(" ", 1)[0].rstrip(" ,;:-&")
     cut = re.sub(r"\s+(and|or|but|the|a|an|to|of|for|with|in|on|at)$", "", cut, flags=re.IGNORECASE)
     return cut[:limit] or fallback
+
+
+def shown_role(role_label: str) -> str:
+    role = fit_line(role_label, 24)
+    return role[:1].upper() + role[1:]
+
+
+def shown_name(name: str, role: str) -> str:
+    return fit_line(name, MAX_NAME_CHARS) or role[:MAX_NAME_CHARS] or NO_NAME
 
 
 def contact_title(name: str, role_label: str) -> str:
@@ -114,16 +122,17 @@ def clean_hidden(raw: Any) -> Dict[str, Any]:
 # Writing the character
 # ---------------------------------------------------------------------------
 
-# The shapes the code below reads. The prompts around them are in config.yaml.
+# The shapes the code below reads. The prompts around them are in config.yaml. The order of this one
+# matters: everything up to the description is shown while it is being written, the hidden sheet is last.
 WRITE_FORMAT = json.dumps(
     {
         "about_someone": True,
         "name": "",
         "role_label": "",
-        "home_line": "",
-        "description": "",
         "gender": "woman|man|unclear",
         "age": "young|middle-aged|older|unclear",
+        "home_line": "",
+        "description": "",
         "hidden_sheet": {
             "how_they_talk": "",
             "sample_lines": [""] * 4,
@@ -164,6 +173,51 @@ def player_said_something(intake: List[Dict[str, str]]) -> bool:
     return any(i.get("who") == "you" and re.search(r"\w", str(i.get("text") or "")) for i in intake)
 
 
+# What the player is shown while the rest is still being written: name, faceId, description so far
+OnDraft = Callable[[Dict[str, str]], None]
+
+_JSON_STRING = r'"((?:[^"\\]|\\.)*)'  # up to its closing quote, or as far as it has been written
+
+
+def _written_so_far(text: str) -> Dict[str, str]:
+    """The finished fields of a half-written answer, and the finished sentences of its description."""
+    start = text.split('"hidden_sheet"', 1)[0]
+    out: Dict[str, str] = {}
+    for key in ("name", "role_label", "gender", "age", "description"):
+        found = re.search(rf'"{key}"\s*:\s*{_JSON_STRING}("?)', start)
+        if not found:
+            continue
+        raw, closed = found.group(1), bool(found.group(2))
+        if not closed:
+            if key != "description":
+                continue
+            ends = [m.end() for m in re.finditer(r"[.!?](?=\s|\\n)", raw)]
+            raw = raw[: ends[-1]] if ends else ""
+        try:
+            out[key] = json.loads(f'"{raw}"')
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+async def _write_answer(settings: Settings, payload: str, stream: TextStreamer, on_text: Callable[[str], None]) -> Dict[str, Any]:
+    """One request, read as it is written. Tried once more only if it fails before the first word."""
+    async with asyncio.timeout(settings.creation.timeout_seconds):
+        for attempt in (1, 2):
+            text = ""
+            try:
+                async with aclosing(stream(settings.creation, write_instructions(), payload)) as pieces:
+                    async for piece in pieces:
+                        text += piece
+                        on_text(text)
+                return safe_parse_json(text)
+            except Exception as exc:
+                if text or attempt == 2:
+                    raise
+                logger.warning("Trying to write the character again: %s", exc or type(exc).__name__)
+    raise RuntimeError("unreachable")
+
+
 async def synthesize_character(
     settings: Settings,
     intake: List[Dict[str, str]],
@@ -171,19 +225,50 @@ async def synthesize_character(
     *,
     transliterate_fn: Optional[TransliterateFn] = None,
     caller: Optional[JsonCaller] = None,
+    stream: Optional[TextStreamer] = None,
+    on_draft: Optional[OnDraft] = None,
     rng: Optional[random.Random] = None,
 ) -> Dict[str, Any]:
-    """`{"empty": True}`, or `{"empty": False, "character": {...}}`. Raises if it couldn't be written."""
+    """
+    `{"empty": True}`, or `{"empty": False, "character": {...}}`. Raises if it couldn't be written.
+    `on_draft` gets the name and face as soon as they are known, then the description, sentence by sentence.
+    """
     if not player_said_something(intake):
         return {"empty": True}
 
-    parsed = await ask_json(
-        settings.creation,
-        write_instructions(),
-        json.dumps({"conversation": _intake_payload(intake)}, ensure_ascii=False),
-        caller=caller,
-        max_output_tokens=6000,
-    )
+    face: Dict[tuple[str, str], str] = {}
+
+    def face_for(raw: Dict[str, Any]) -> str:
+        """Picked once, so the face they saw first is the one that is saved."""
+        key = (str(raw.get("gender") or "unclear").strip().lower(), str(raw.get("age") or "unclear").strip().lower())
+        return face.setdefault(key, pick_avatar_face(*key, used_face_ids, rng))
+
+    shown: Dict[str, str] = {}
+
+    def on_text(text: str) -> None:
+        if not on_draft or re.search(r'"about_someone"\s*:\s*false', text):
+            return
+        raw = _written_so_far(text)
+        if not {"name", "role_label", "gender", "age"} <= raw.keys():
+            return
+        # Hindi letters still have to be turned into English ones, so those wait for the finished text.
+        if has_devanagari(raw["name"] + raw["role_label"]):
+            return
+        description = " ".join(raw.get("description", "").split())
+        draft = {
+            "name": shown_name(raw["name"], shown_role(raw["role_label"])),
+            "faceId": face_for(raw),
+            "description": "" if has_devanagari(description) else description[:MAX_DESCRIPTION],
+        }
+        if draft != shown:
+            shown.update(draft)
+            on_draft(draft)
+
+    payload = json.dumps({"conversation": _intake_payload(intake)}, ensure_ascii=False)
+    if caller:
+        parsed = await ask_json(settings.creation, write_instructions(), payload, caller=caller)
+    else:
+        parsed = await _write_answer(settings, payload, stream or stream_text, on_text)
     if parsed.get("about_someone") is False:
         return {"empty": True}
 
@@ -195,12 +280,9 @@ async def synthesize_character(
     if not description or not all(hidden.get(k) for k in HIDDEN_TEXT_FIELDS):
         raise ValueError("the character came back incomplete")
 
-    role = fit_line(await roman("role_label"), 24)
-    role = role[:1].upper() + role[1:]
-    name = fit_line(await roman("name"), MAX_NAME_CHARS) or role[:MAX_NAME_CHARS] or NO_NAME
+    role = shown_role(await roman("role_label"))
+    name = shown_name(await roman("name"), role)
     gender = str(parsed.get("gender") or "unclear").strip().lower()
-    age = str(parsed.get("age") or "unclear").strip().lower()
-    face_id = pick_avatar_face(gender, age, used_face_ids, rng)
     return {
         "empty": False,
         "character": {
@@ -210,7 +292,7 @@ async def synthesize_character(
             "contactTitle": contact_title(name, role),
             "homeLine": fit_line(await roman("home_line"), MAX_HOME_LINE, "Someone you know"),
             "description": description,
-            "faceId": face_id,
+            "faceId": face_for(parsed),
             "gender": gender if gender in ("woman", "man") else "unclear",
             "sealedSheet": seal_sheet(hidden),
             "intake": intake,
@@ -281,13 +363,17 @@ async def resynthesize_character(
     return {"homeLine": fit_line(home_line, MAX_HOME_LINE) or None, "sealedSheet": seal_sheet(merged)}
 
 
+# Kept with the conversation, to look into a call later
+ABOUT_CALL: Dict[str, Any] = {"livekit_session_id": "", "voice": "", "log": []}
+
+
 def creation_record(
     session_id: str,
     intake: List[Dict[str, str]],
     used_face_ids: List[str],
     status: str,
     result: Optional[Dict[str, Any]] = None,
-    livekit_session_id: str = "",
+    about_call: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Saved before the LLM call, so nobody has to say it all twice if that fails."""
     return {
@@ -297,7 +383,7 @@ def creation_record(
             "saved_at": utc_now_iso(),
             "intake": intake,
             "used_face_ids": used_face_ids,
-            "livekit_session_id": livekit_session_id,
+            **{key: (about_call or {}).get(key, empty) for key, empty in ABOUT_CALL.items()},
         },
     }
 
@@ -308,12 +394,12 @@ async def create_and_save(
     session_id: str,
     intake: List[Dict[str, str]],
     used_face_ids: List[str],
-    livekit_session_id: str = "",
+    about_call: Optional[Dict[str, Any]] = None,
     **kwargs: Any,
 ) -> Dict[str, Any]:
     def save(status: str, result: Optional[Dict[str, Any]] = None) -> None:
         try:
-            record = creation_record(session_id, intake, used_face_ids, status, result, livekit_session_id)
+            record = creation_record(session_id, intake, used_face_ids, status, result, about_call)
             store.write_record(session_id, record)
         except Exception as exc:
             logger.error("Could not save %s: %s", session_id, exc)
@@ -345,7 +431,7 @@ async def retry_creation(
         session_id,
         internal["intake"],
         internal.get("used_face_ids") or [],
-        livekit_session_id=internal.get("livekit_session_id") or "",
+        about_call={key: internal.get(key) or empty for key, empty in ABOUT_CALL.items()},
         **kwargs,
     )
 
@@ -402,6 +488,7 @@ class CreatorVoiceAgent(Agent):
         self._no_sound_sent = False
         self._quiet_steps = 0
         self._silence_task: Optional[asyncio.Task[None]] = None
+        self._draft: Optional[Dict[str, str]] = None
         self._tasks: set[asyncio.Task[Any]] = set()
 
     def _spawn(self, coro: Any, name: str) -> asyncio.Task[Any]:
@@ -565,9 +652,33 @@ class CreatorVoiceAgent(Agent):
             self.session_id,
             intake,
             self.used_face_ids,
-            livekit_session_id=self.livekit_session_id,
+            about_call={
+                "livekit_session_id": self.livekit_session_id,
+                "voice": self.voice.speaker,
+                "log": self.tracer.log,
+            },
             transliterate_fn=self.letters.to_roman,
+            on_draft=self._on_draft,
         )
+
+    def _on_draft(self, draft: Dict[str, str]) -> None:
+        if self._draft is None:
+            self.tracer.timer_event("draft_started")
+        self._draft = draft
+
+    async def _open_screen(self, writing: asyncio.Task[Any]) -> None:
+        """
+        The text takes a few more seconds, so open the character's screen now, and fill it in as it is
+        written. One message at a time, always with everything so far, so none can arrive out of order.
+        """
+        await send_rpc(self.ctx.room, "creator_ended", {})
+        sent: Optional[Dict[str, str]] = None
+        while not writing.done():
+            if self._draft is not None and self._draft is not sent:
+                sent = self._draft
+                await send_rpc(self.ctx.room, "character_progress", sent)
+            else:
+                await asyncio.sleep(0.05)
 
     async def finish(self, reason: str, writing: Optional[asyncio.Task[Any]] = None) -> None:
         async with self._finish_lock:
@@ -583,8 +694,7 @@ class CreatorVoiceAgent(Agent):
                 pass
         t0 = time.perf_counter()
         writing = writing or self._start_writing()
-        # The text takes a few more seconds, so let the app open the character's screen now.
-        self._spawn(send_rpc(self.ctx.room, "creator_ended", {}), "creator-ended")
+        self._spawn(self._open_screen(writing), "creator-screen")
         result = await writing
         self.tracer.creator_done(reason, result, int((time.perf_counter() - t0) * 1000))
         payload = result

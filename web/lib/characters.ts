@@ -44,6 +44,9 @@ export interface CustomCharacter {
   sheetText?: string;
 }
 
+/** A character that is still being written. */
+export type CharacterDraft = Pick<CustomCharacter, "name" | "faceId" | "description">;
+
 /** What every screen needs to show a person, built in or created. */
 export interface Person {
   id: string;

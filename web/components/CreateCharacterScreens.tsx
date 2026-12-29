@@ -7,16 +7,19 @@ import {
   MAX_NAME_CHARS,
   facesFor,
   spokenName,
+  type CharacterDraft,
   type CustomCharacter,
   type CustomFaceId,
 } from "@/lib/characters";
 import { copy, fill, withName } from "@/lib/copy";
 import type { CreateStatus } from "@/hooks/useCreateSession";
+import { useRandomFaces } from "@/hooks/useRandomFaces";
 import { FaceArtwork, HERO, RoundFace } from "./CharacterAvatar";
 import { PencilIcon, PhoneIcon } from "./Icons";
 import { BackButton } from "./ProfileScreens";
 import { Sheet } from "./Sheet";
 
+const ALL_FACES = Object.keys(CUSTOM_FACE_LABELS) as CustomFaceId[];
 const BAR_HEIGHTS = [22, 40, 56, 40, 22];
 const BAR_WEIGHTS = [0.8, 0.95, 1, 0.9, 0.75];
 
@@ -60,6 +63,7 @@ export function CreateCallScreen({
   status,
   line,
   message,
+  draft,
   getLevel,
   onBack,
   onStart,
@@ -71,6 +75,7 @@ export function CreateCallScreen({
   /** What the app is saying right now. */
   line: string;
   message: string;
+  draft: CharacterDraft | null;
   getLevel: () => number;
   onBack: () => void;
   onStart: () => void;
@@ -78,7 +83,7 @@ export function CreateCallScreen({
   onTryAgain: () => void;
   onGoHome: () => void;
 }) {
-  if (status === "writing") return <CharacterTextScreen character={null} review />;
+  if (status === "writing") return <WritingScreen draft={draft} />;
 
   const waiting = status === "idle" || status === "failed"; // for the tap on the green button
   const unwritten = status === "unwritten";
@@ -131,9 +136,40 @@ export function CreateCallScreen({
 }
 
 /**
- * What we wrote down: right after the conversation (`review`), or any time later. It opens as soon as
- * the friend has said goodbye. Until the text is ready `character` is null, and grey lines hold its place.
+ * The character's screen while it is being written. It opens as soon as the friend has said goodbye:
+ * changing faces first, then their own face and name, then the text, sentence by sentence.
  */
+function WritingScreen({ draft }: { draft: CharacterDraft | null }) {
+  const anyFace = useRandomFaces(ALL_FACES, draft === null);
+  const sentences = draft?.description.match(/[^.!?]+[.!?]*\s*/g) ?? [];
+  return (
+    <main className="screen character" aria-busy="true">
+      <div className="character-hero">
+        <FaceArtwork faceId={draft?.faceId ?? anyFace} viewBox={HERO} preserveAspectRatio="xMidYMax meet" background={false} />
+      </div>
+      {draft && <h1 className="character-name character-arrives">{draft.name}</h1>}
+      {sentences.length === 0 ? (
+        <p className={`character-writing ${draft ? "" : "is-first"}`} role="status">
+          {copy.create.writing}
+        </p>
+      ) : (
+        <div className="character-text">
+          <div>
+            <p>
+              {sentences.map((sentence, i) => (
+                <span key={i} className="character-arrives">
+                  {sentence}
+                </span>
+              ))}
+            </p>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
+
+/** What we wrote down: right after the conversation (`review`), or any time later. */
 export function CharacterTextScreen({
   character,
   review,
@@ -142,55 +178,37 @@ export function CharacterTextScreen({
   onCall,
   onSaveForLater,
 }: {
-  character: CustomCharacter | null;
+  character: CustomCharacter;
   review: boolean;
   onBack?: () => void;
   onEdit?: () => void;
   onCall?: () => void;
   onSaveForLater?: () => void;
 }) {
-  const name = character ? spokenName(character.name) : "";
+  const name = spokenName(character.name);
   return (
-    <main className="screen character" aria-busy={!character}>
+    <main className="screen character">
       <div className="character-hero">
-        {character && (
-          <FaceArtwork faceId={character.faceId} viewBox={HERO} preserveAspectRatio="xMidYMax meet" background={false} />
-        )}
+        <FaceArtwork faceId={character.faceId} viewBox={HERO} preserveAspectRatio="xMidYMax meet" background={false} />
         {!review && onBack && <BackButton onClick={onBack} className="character-hero-back" />}
-        {character && (
-          <button
-            type="button"
-            className="character-pencil"
-            onClick={onEdit}
-            aria-label={fill(copy.character.edit, { name })}
-          >
-            <PencilIcon />
-          </button>
-        )}
+        <button
+          type="button"
+          className="character-pencil"
+          onClick={onEdit}
+          aria-label={fill(copy.character.edit, { name })}
+        >
+          <PencilIcon />
+        </button>
       </div>
-      {character ? (
-        <>
-          <h1 className="character-name">{character.name}</h1>
-          <Description key={character.id} text={character.description} label={fill(copy.character.about, { name })} />
-        </>
-      ) : (
-        <div className="character-pending">
-          <p className="sr-only" role="status">
-            {copy.create.writing}
-          </p>
-          <span />
-          <span />
-          <span />
-          <span />
-        </div>
-      )}
+      <h1 className="character-name">{character.name}</h1>
+      <Description key={character.id} text={character.description} label={fill(copy.character.about, { name })} />
       <div className="character-actions">
-        <button type="button" className="btn-primary" onClick={onCall} disabled={!character}>
+        <button type="button" className="btn-primary" onClick={onCall}>
           <PhoneIcon />
-          {character && fill(copy.character.call, { name })}
+          {fill(copy.character.call, { name })}
         </button>
         {review && (
-          <button type="button" className="text-link" onClick={onSaveForLater} disabled={!character}>
+          <button type="button" className="text-link" onClick={onSaveForLater}>
             {copy.character.saveForLater}
           </button>
         )}

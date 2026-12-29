@@ -63,6 +63,8 @@ class CallSession:
     player: PlayerProfile
     distinct_id: str = ""
     livekit_session_id: str = ""  # RM_..., to find the call in LiveKit's dashboard
+    voice: str = ""
+    log: List[Dict[str, Any]] = field(default_factory=list)  # what the mic, phone and timers did (DevTracer.log)
     started_at: str = field(default_factory=utc_now_iso)
     ended_at: Optional[str] = None
 

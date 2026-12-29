@@ -20,7 +20,7 @@ from agent.guard import has_devanagari
 from agent.sealing import open_sheet, seal_sheet
 from agent.store import SessionStore, route_public_get
 
-from .helpers import SID, says
+from .helpers import SID, says, writes
 
 HIDDEN = {k: f"value for {k}" for k in HIDDEN_TEXT_FIELDS} | {"sample_lines": ["Haan?", "Arre."], "life_facts": ["a", "b", "c"]}
 INTAKE = [
@@ -37,6 +37,9 @@ GOOD = {
     "age": "unclear",
     "hidden_sheet": HIDDEN,
 }
+
+
+ABOUT = {"livekit_session_id": "RM_abc", "voice": "simran", "log": [{"at": "now", "name": "speech_start"}]}
 
 
 @pytest.fixture(autouse=True)
@@ -59,16 +62,15 @@ def test_clear_gender_and_age_pick_the_exact_face(gender, age, suffix):
     assert creator.pick_avatar_face(gender, age, list(FACE_IDS)) == f"{gender}_{suffix}"
 
 
-def test_unclear_age_skips_used_faces():
+def test_unclear_age_is_middle_aged_never_a_random_old_man():
     for seed in range(20):
-        assert creator.pick_avatar_face("man", "unclear", ["man_young", "man_older"], random.Random(seed)) == "man_middle"
-    assert creator.pick_avatar_face("man", "unclear", list(FACE_IDS)).startswith("man_")
+        assert creator.pick_avatar_face("man", "unclear", ["man_middle"], random.Random(seed)) == "man_middle"
 
 
-def test_unclear_gender_uses_all_faces():
-    seen = {creator.pick_avatar_face("unclear", "unclear", [], random.Random(s)) for s in range(200)}
-    assert seen == set(FACE_IDS)
-    assert creator.pick_avatar_face("unclear", "older").endswith("_older")
+def test_unclear_gender_picks_either_and_skips_used_faces():
+    seen = {creator.pick_avatar_face("unclear", "unclear", [], random.Random(s)) for s in range(50)}
+    assert seen == {"woman_middle", "man_middle"}
+    assert creator.pick_avatar_face("unclear", "older", ["man_older"]) == "woman_older"
 
 
 # -- sealing ----------------------------------------------------------------
@@ -132,17 +134,74 @@ async def test_nothing_said_is_empty_without_an_llm_call(settings):
 async def test_failed_creation_keeps_the_conversation_for_try_again(settings, tmp_path):
     store = SessionStore(tmp_path)
     down = says(RuntimeError("down"))
-    assert await creator.create_and_save(store, settings, SID, INTAKE, [], "RM_abc", caller=down) == {"failed": True}
+    assert await creator.create_and_save(store, settings, SID, INTAKE, [], ABOUT, caller=down) == {"failed": True}
     status, public = route_public_get(store, f"/sessions/{SID}")
     assert status == 200 and public["status"] == "failed" and "intake" not in public
 
     again = await creator.retry_creation(store, settings, SID, caller=says(GOOD))
     assert again["character"]["name"] == "Neha"
-    assert store.read_record(SID)["internal"]["livekit_session_id"] == "RM_abc"
+    assert ABOUT.items() <= store.read_record(SID)["internal"].items()
+    assert "simran" not in json.dumps(store.read_public(SID))
     # A second tap must not make a second Neha.
     same = await creator.retry_creation(store, settings, SID, caller=says(AssertionError("no LLM call")))
     assert same["character"]["id"] == again["character"]["id"]
     assert await creator.retry_creation(store, settings, "sess_01ARZ3NDEKTSV4RRFFQ69G5FAA") is None
+
+
+# -- shown while it is being written ----------------------------------------
+
+IN_ORDER = {k: GOOD[k] for k in ("about_someone", "name", "role_label", "gender", "age", "home_line", "description", "hidden_sheet")}
+
+
+@pytest.mark.asyncio
+async def test_the_name_and_face_come_first_then_one_sentence_at_a_time(settings):
+    drafts = []
+    answer = {**IN_ORDER, "description": 'Neha is on your team. She says "yaar" a lot! She laughs'}
+    r = await creator.synthesize_character(settings, INTAKE, [], stream=writes(answer), on_draft=drafts.append)
+    assert [d["description"] for d in drafts] == [
+        "",
+        "Neha is on your team.",
+        'Neha is on your team. She says "yaar" a lot!',
+        answer["description"],
+    ]
+    assert {(d["name"], d["faceId"]) for d in drafts} == {("Neha", r["character"]["faceId"])}
+    assert "value for" not in json.dumps(drafts)
+
+
+@pytest.mark.asyncio
+async def test_the_face_they_saw_first_is_the_one_that_is_kept(settings):
+    for _ in range(10):
+        drafts = []
+        r = await creator.synthesize_character(
+            settings, INTAKE, [], stream=writes({**IN_ORDER, "name": "", "gender": "unclear"}), on_draft=drafts.append
+        )
+        assert {d["faceId"] for d in drafts} == {r["character"]["faceId"]}
+        assert {d["name"] for d in drafts} == {"Teammate"}
+
+
+@pytest.mark.asyncio
+async def test_no_draft_for_nobody_or_for_hindi_letters(settings):
+    drafts = []
+    nobody = {"about_someone": False, "name": "", "role_label": "", "gender": "unclear", "age": "unclear"}
+    assert await creator.synthesize_character(settings, INTAKE, [], stream=writes(nobody), on_draft=drafts.append) == {"empty": True}
+    await creator.synthesize_character(settings, INTAKE, [], stream=writes({**IN_ORDER, "name": "नेहा"}), on_draft=drafts.append)
+    assert drafts == []
+
+
+@pytest.mark.asyncio
+async def test_writing_is_tried_again_only_if_nothing_was_written(settings):
+    r = await creator.synthesize_character(settings, INTAKE, [], stream=writes(RuntimeError("down"), IN_ORDER))
+    assert r["character"]["name"] == "Neha"
+    calls = []
+
+    async def breaks_off(_model, instructions, payload):
+        calls.append(payload)
+        yield '{"about_someone": true'
+        raise RuntimeError("cut off")
+
+    with pytest.raises(RuntimeError):
+        await creator.synthesize_character(settings, INTAKE, [], stream=breaks_off)
+    assert len(calls) == 1
 
 
 def make_agent(settings, tmp_path):
@@ -235,6 +294,28 @@ async def test_the_friend_says_goodbye_and_the_screen_moves_on_before_the_text_i
     agent.intake.append({"who": "you", "text": "Neha, she's loud"})
     await agent.wrap_up("complete")
     assert sent == [fixed_line("creator_closing"), "creator_ended", "written", "character_created"]
+
+
+@pytest.mark.asyncio
+async def test_the_screen_fills_in_only_after_the_goodbye(settings, tmp_path, monkeypatch):
+    import asyncio
+
+    agent, sent = make_agent(settings, tmp_path), []
+    on_a_call(agent, monkeypatch, sent)
+
+    async def write(_intake):
+        agent._on_draft({"name": "Neha", "faceId": "woman_middle", "description": ""})
+        await asyncio.sleep(0.08)
+        agent._on_draft({"name": "Neha", "faceId": "woman_middle", "description": "She jokes."})
+        await asyncio.sleep(0.12)
+        return {"empty": False, "character": {"name": "Neha"}}
+
+    agent._write = write
+    agent.intake.append({"who": "you", "text": "Neha, she's loud"})
+    await agent.wrap_up("complete")
+    assert sent == [
+        fixed_line("creator_closing"), "creator_ended", "character_progress", "character_progress", "character_created",
+    ]
 
 
 @pytest.mark.asyncio

@@ -53,6 +53,8 @@ class SessionStore:
                 "distinct_id": session.distinct_id,
                 "livekit_session_id": session.livekit_session_id,
                 "character_name": session.sheet.name,
+                "voice": session.voice,
+                "face_id": session.sheet.face_id or session.sheet.id,
                 "player": {"name": session.player.name, "gender": session.player.gender},
                 "started_at": session.started_at,
                 "ended_at": session.ended_at,
@@ -64,6 +66,7 @@ class SessionStore:
                 },
                 "transcript": session.transcript,
                 "turns": [t.to_internal_dict() for t in session.turns],
+                "log": session.log,
             },
         }
 

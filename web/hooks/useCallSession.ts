@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Room, RoomEvent } from "livekit-client";
+import { Room, RoomEvent, type LocalAudioTrack } from "livekit-client";
 import {
   TRICKS_BY_ID,
   type CallResultPayload,
@@ -13,17 +13,18 @@ import {
   type TrickId,
 } from "@/lib/characters";
 import { copy, withName } from "@/lib/copy";
+import { PhoneLog } from "@/lib/phoneLog";
 import { getDistinctId, trackEvent } from "@/lib/telemetry";
 import {
   MESSAGES,
-  checkMic,
   closeRoom,
   createVoiceRoom,
   fetchSession,
   muteRoom,
-  noteMicChanges,
+  openMic,
   requestToken,
   sendEndCall,
+  shareMic,
 } from "@/lib/voice";
 import { useKeepScreenOn } from "./useKeepScreenOn";
 
@@ -40,6 +41,7 @@ export type DebriefStatus = "idle" | "loading" | "ready" | "failed";
 const PICK_UP_TIMEOUT_MS = 35_000;
 const RESULT_BY_RPC_MS = 14_000; // the agent gives up on its first try after 12 s
 const DEBRIEF_BY_RPC_MS = 8_000;
+const LAST_NOTE_MS = 1_500; // time for the last sound check to reach the agent's log
 const POLL_MS = 2_000;
 const POLL_FOR_MS = 30_000;
 
@@ -76,6 +78,8 @@ export function useCallSession(options: { onOver: (result: CallResultPayload | n
   const statusRef = useRef<CallStatus>("idle");
   const runRef = useRef(0); // goes up with every call, so late answers from an old one are ignored
   const roomRef = useRef<Room | null>(null);
+  const micRef = useRef<LocalAudioTrack | null>(null);
+  const logRef = useRef<PhoneLog | null>(null);
   const sessionRef = useRef<string | null>(null);
   const startedAtRef = useRef<number | null>(null);
   const debriefDoneRef = useRef(false);
@@ -106,6 +110,7 @@ export function useCallSession(options: { onOver: (result: CallResultPayload | n
   const stopRinging = useCallback(() => {
     const el = ringtoneRef.current;
     if (!el) return;
+    if (!el.paused && !el.muted) logRef.current?.note("ring_stopped");
     el.pause();
     el.currentTime = 0;
   }, []);
@@ -132,14 +137,29 @@ export function useCallSession(options: { onOver: (result: CallResultPayload | n
     if (!el) return;
     el.muted = false;
     el.currentTime = 0;
-    void el.play().catch(() => {});
+    const log = logRef.current;
+    void el
+      .play()
+      .then(() => log?.note("ring_playing"))
+      .catch((err) => log?.note("ring_blocked", err instanceof Error ? err.name : ""));
   }, [prepareSound]);
 
+  /** Cut the sound and the mic, but stay in the room for the result. */
+  const stopTalking = useCallback(() => {
+    logRef.current?.finish(); // first, so it sees the sound as it was
+    muteRoom(roomRef.current);
+    micRef.current?.stop(); // it may not have been in the room yet
+    micRef.current = null;
+  }, []);
+
   const leaveRoom = useCallback(() => {
+    stopTalking();
+    logRef.current?.close();
+    logRef.current = null;
     const room = roomRef.current;
     roomRef.current = null;
     closeRoom(room);
-  }, []);
+  }, [stopTalking]);
 
   /** Forget the current call completely. */
   const reset = useCallback(() => {
@@ -195,16 +215,16 @@ export function useCallSession(options: { onOver: (result: CallResultPayload | n
       if (statusRef.current === "ended" || statusRef.current === "idle") return;
       stopClock();
       stopRinging();
-      muteRoom(roomRef.current);
+      stopTalking();
       setElapsedSec(payload.durationSec);
       setMessage("");
       setResult(payload);
       setStatus("ended");
       if (payload.debriefEligible) setDebriefStatus("loading");
-      else leaveRoom();
+      else later(leaveRoom, LAST_NOTE_MS);
       onOverRef.current(payload);
     },
-    [leaveRoom, setStatus, stopClock, stopRinging]
+    [later, leaveRoom, setStatus, stopClock, stopRinging, stopTalking]
   );
 
   /** If the live messages don't make it, read the saved copy instead. */
@@ -247,7 +267,7 @@ export function useCallSession(options: { onOver: (result: CallResultPayload | n
     (durationSec?: number) => {
       if (statusRef.current !== "live") return;
       stopClock();
-      muteRoom(roomRef.current);
+      stopTalking();
       if (durationSec !== undefined) setElapsedSec(durationSec);
       setMessage("");
       setStatus("ending");
@@ -255,7 +275,7 @@ export function useCallSession(options: { onOver: (result: CallResultPayload | n
         if (statusRef.current === "ending") poll();
       }, RESULT_BY_RPC_MS);
     },
-    [later, poll, setStatus, stopClock]
+    [later, poll, setStatus, stopClock, stopTalking]
   );
 
   const startCall = useCallback(
@@ -268,13 +288,20 @@ export function useCallSession(options: { onOver: (result: CallResultPayload | n
 
       setStatus("calling");
       setMessage(MESSAGES.allowMic);
-      const problem = await checkMic();
-      if (stale()) return;
-      if (problem) {
-        trackEvent("mic_error", { character_id: eventId, error_type: problem });
-        fail(problem === "missing" ? MESSAGES.micMissing : MESSAGES.micBlocked);
+      const log = new PhoneLog("call");
+      const mic = await openMic();
+      if (stale()) {
+        if (typeof mic !== "string") mic.stop();
         return;
       }
+      if (typeof mic === "string") {
+        trackEvent("mic_error", { character_id: eventId, error_type: mic });
+        fail(mic === "missing" ? MESSAGES.micMissing : MESSAGES.micBlocked);
+        return;
+      }
+      micRef.current = mic;
+      logRef.current = log;
+      log.watchMic(mic);
 
       setMessage("");
       startRinging();
@@ -310,6 +337,7 @@ export function useCallSession(options: { onOver: (result: CallResultPayload | n
             call_started: guarded(() => {
               if (statusRef.current !== "calling") return;
               stopRinging();
+              log.started();
               const startedAt = Date.now();
               startedAtRef.current = startedAt;
               setMessage("");
@@ -332,6 +360,7 @@ export function useCallSession(options: { onOver: (result: CallResultPayload | n
             debrief_ready: guarded((p) => (statusRef.current === "ended" ? finishDebrief(toDebrief(p)) : poll())),
             debrief_failed: guarded(() => (statusRef.current === "ended" ? finishDebrief(null) : poll())),
           },
+          log,
           stopRinging
         );
         roomRef.current = room;
@@ -359,12 +388,11 @@ export function useCallSession(options: { onOver: (result: CallResultPayload | n
           closeRoom(room);
           return;
         }
-        await room.localParticipant.setMicrophoneEnabled(true);
+        await shareMic(room, mic);
         if (stale()) {
           closeRoom(room);
           return;
         }
-        noteMicChanges(room);
         later(() => {
           if (statusRef.current === "calling") fail(MESSAGES.noAnswer);
         }, PICK_UP_TIMEOUT_MS);

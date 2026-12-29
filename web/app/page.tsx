@@ -246,6 +246,7 @@ export default function CallbackApp() {
             status={create.status}
             line={create.line}
             message={create.message}
+            draft={create.draft}
             getLevel={create.getLevel}
             onBack={back}
             onStart={startCreate}

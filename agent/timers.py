@@ -21,7 +21,7 @@ class CallTimers:
       - nobody is there: mic check (6s), check-in (10s), second check (12s), goodbye (13s)
       - 20 minutes in: sets `session.wrap_up_due`, which becomes one nudge to wrap up, never a cut-off
       - the connection dropped: waits 20s for the player to come back
-    The silence steps start over whenever the player speaks.
+    The silence steps start over whenever the player speaks, even if that is after the goodbye.
     """
 
     def __init__(
@@ -102,7 +102,7 @@ class CallTimers:
 
     def on_agent_listening(self) -> None:
         """Start waiting once the character has finished speaking."""
-        if self._stopped or self._paused_at is not None or self.session.ended:
+        if self._stopped or self._paused_at is not None or self.session.ended or self._quiet_steps > 2:
             return
         self.cancel_silence_timers()
         self._silence_task = asyncio.create_task(self._run_silence_step(), name="silence-step")
@@ -130,7 +130,6 @@ class CallTimers:
             self._note(f"silence_step_{self._quiet_steps}")
             await self._on_silence_step(self._quiet_steps)
         else:
-            self._stopped = True
             self._note("silence_goodbye")
             await self._on_silence_goodbye()
 
@@ -164,13 +163,9 @@ class CallTimers:
 
     # -- end -----------------------------------------------------------------
 
-    def mark_ending(self) -> None:
-        """No more check-ins once somebody is saying goodbye."""
+    def cancel_all(self) -> None:
         self._stopped = True
         self.cancel_silence_timers()
-
-    def cancel_all(self) -> None:
-        self.mark_ending()
         current = asyncio.current_task()
         for task in (self._clock_task, self._disconnect_task):
             if task and not task.done() and task is not current:

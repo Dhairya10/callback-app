@@ -71,6 +71,7 @@ class TrickSettings:
 
 @dataclass
 class CallSettings:
+    goodbye_pause_seconds: float = 1.5
     wrap_up_after_seconds: int = 1200
     reconnect_seconds: int = 20
 
@@ -164,6 +165,7 @@ _PROMPT_WORDS: Dict[str, str] = {
     "wrap_up_nudge": "",
     "hang_up": "",
     "say_goodbye": "",
+    "after_goodbye": "",
     "creator_friend": "player opening_line max_questions",
     "creator_last_question": "",
     "creator_already_asked": "",

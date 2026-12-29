@@ -1052,18 +1052,18 @@ textarea:focus-visible {
 }
 
 .create-call-text h1 {
-  font-size: 64px;
-  line-height: 1.08;
+  font-size: 40px;
+  line-height: 1.15;
   text-wrap: balance;
   animation: ask 0.5s ease-out backwards;
 }
 
 .create-call-text h1.is-long {
-  font-size: 52px;
+  font-size: 32px;
 }
 
 .create-call-text h1.is-longest {
-  font-size: 40px;
+  font-size: 28px;
 }
 
 @keyframes ask {
@@ -1180,36 +1180,36 @@ textarea:focus-visible {
   overflow-wrap: anywhere;
 }
 
-/* Grey lines where the name and the text will be */
-.character-pending {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  padding: 24px 24px 0;
+/* While it is being written */
+.character-writing {
+  padding: 0 24px;
+  font-size: 19px;
+  line-height: 28px;
+  color: var(--text-secondary);
+  animation: writing 1.4s ease-in-out infinite alternate;
 }
 
-.character-pending span {
-  display: block;
-  width: 100%;
-  height: 16px;
-  margin-top: 15px;
-  background: var(--bg-create);
-  animation: pending 1.4s ease-in-out infinite alternate;
+.character-writing.is-first {
+  padding-top: 24px;
+  font-size: 28px;
+  line-height: 36px;
+  color: var(--text-primary);
+  text-wrap: balance;
 }
 
-.character-pending span:first-of-type {
-  width: 45%;
-  height: 40px;
-  margin: 0 0 27px;
+.character-arrives {
+  animation: arrives 0.4s ease-out backwards;
 }
 
-.character-pending span:last-of-type {
-  width: 60%;
-}
-
-@keyframes pending {
+@keyframes writing {
   to {
-    opacity: 0.45;
+    opacity: 0.55;
+  }
+}
+
+@keyframes arrives {
+  from {
+    opacity: 0;
   }
 }
 

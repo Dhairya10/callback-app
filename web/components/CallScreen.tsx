@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { formatTimer, type Person } from "@/lib/characters";
+import { FACE_EXPRESSIONS, formatTimer, type Person } from "@/lib/characters";
 import { copy, fill } from "@/lib/copy";
 import type { CallStatus } from "@/hooks/useCallSession";
 import { useRandomFaces } from "@/hooks/useRandomFaces";
@@ -45,7 +45,7 @@ export function CallScreen({
   onGoHome: () => void;
 }) {
   const over = status === "ending" || status === "ended";
-  const waitingFace = useRandomFaces(over);
+  const waitingFace = useRandomFaces(FACE_EXPRESSIONS, over);
 
   if (over) {
     return (

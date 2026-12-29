@@ -2,19 +2,20 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Room, RoomEvent, createAudioAnalyser, type LocalAudioTrack, type RemoteAudioTrack } from "livekit-client";
-import type { CustomCharacter, CustomFaceId, PlayerProfile } from "@/lib/characters";
+import { isCustomFaceId, type CharacterDraft, type CustomCharacter, type CustomFaceId, type PlayerProfile } from "@/lib/characters";
+import { PhoneLog } from "@/lib/phoneLog";
 import { parseCustomCharacter } from "@/lib/storage";
 import { getDistinctId, trackEvent } from "@/lib/telemetry";
 import {
   MESSAGES,
-  checkMic,
   closeRoom,
   createVoiceRoom,
   fetchSession,
   muteRoom,
-  noteMicChanges,
+  openMic,
   requestToken,
   sendEndCall,
+  shareMic,
 } from "@/lib/voice";
 import { useKeepScreenOn } from "./useKeepScreenOn";
 
@@ -41,6 +42,7 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
   const [status, setStatusState] = useState<CreateStatus>("idle");
   const [line, setLine] = useState("");
   const [message, setMessage] = useState("");
+  const [draft, setDraft] = useState<CharacterDraft | null>(null); // what has been written so far
 
   const onDoneRef = useRef(options.onDone);
   onDoneRef.current = options.onDone;
@@ -48,6 +50,8 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
   const statusRef = useRef<CreateStatus>("idle");
   const runRef = useRef(0);
   const roomRef = useRef<Room | null>(null);
+  const micRef = useRef<LocalAudioTrack | null>(null);
+  const logRef = useRef<PhoneLog | null>(null);
   const sessionRef = useRef<string | null>(null);
   const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const pollingRef = useRef(false);
@@ -81,13 +85,18 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
   }, []);
 
   const stopVoice = useCallback(() => {
+    logRef.current?.finish(); // first, so it sees the sound as it was
     metersRef.current.forEach((m) => void m.cleanup().catch(() => {}));
     metersRef.current = [];
     muteRoom(roomRef.current);
+    micRef.current?.stop(); // it may not have been in the room yet
+    micRef.current = null;
   }, []);
 
   const leaveRoom = useCallback(() => {
     stopVoice();
+    logRef.current?.close();
+    logRef.current = null;
     const room = roomRef.current;
     roomRef.current = null;
     closeRoom(room);
@@ -102,6 +111,7 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
     sessionRef.current = null;
     setLine("");
     setMessage("");
+    setDraft(null);
     setStatus("idle");
   }, [leaveRoom, setStatus]);
 
@@ -119,6 +129,7 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
       trackEvent("character_create_failed");
       leaveRoom();
       setMessage("");
+      setDraft(null);
       setStatus("unwritten");
     },
     [leaveRoom, reset, setStatus]
@@ -181,13 +192,20 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
       setStatus("connecting");
       setMessage(MESSAGES.allowMic);
 
-      const problem = await checkMic();
-      if (stale()) return;
-      if (problem) {
-        trackEvent("mic_error", { character_id: "create", error_type: problem });
-        giveUp(problem === "missing" ? MESSAGES.micMissing : MESSAGES.micBlocked);
+      const log = new PhoneLog("create");
+      const mic = await openMic();
+      if (stale()) {
+        if (typeof mic !== "string") mic.stop();
         return;
       }
+      if (typeof mic === "string") {
+        trackEvent("mic_error", { character_id: "create", error_type: mic });
+        giveUp(mic === "missing" ? MESSAGES.micMissing : MESSAGES.micBlocked);
+        return;
+      }
+      micRef.current = mic;
+      logRef.current = log;
+      log.watchMic(mic);
       setMessage("");
       later(() => {
         if (!stale() && statusRef.current === "connecting") setMessage(MESSAGES.calling);
@@ -209,6 +227,7 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
             creator_prompt: (p) => {
               if (stale() || typeof p.text !== "string") return;
               if (statusRef.current === "connecting") {
+                log.started();
                 setMessage("");
                 setStatus("live");
               }
@@ -221,6 +240,10 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
               later(() => {
                 if (!stale()) startWriting(true);
               }, LAST_WORD_MS);
+            },
+            character_progress: (p) => {
+              if (stale() || typeof p.name !== "string" || !isCustomFaceId(p.faceId)) return;
+              setDraft({ name: p.name, faceId: p.faceId, description: String(p.description ?? "") });
             },
             character_created: (p) => {
               const take = () => {
@@ -237,6 +260,7 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
               else take();
             },
           },
+          log,
           (track) => addMeter(track as RemoteAudioTrack)
         );
         roomRef.current = room;
@@ -264,13 +288,12 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
           closeRoom(room);
           return;
         }
-        const mic = await room.localParticipant.setMicrophoneEnabled(true);
+        await shareMic(room, mic);
         if (stale()) {
           closeRoom(room);
           return;
         }
-        noteMicChanges(room);
-        if (mic?.audioTrack) addMeter(mic.audioTrack as LocalAudioTrack);
+        addMeter(mic);
         later(() => {
           if (statusRef.current === "connecting") giveUp(MESSAGES.noAnswer);
         }, PICK_UP_TIMEOUT_MS);
@@ -320,5 +343,5 @@ export function useCreateSession(options: { onDone: (character: CustomCharacter 
 
   useEffect(() => reset, [reset]);
 
-  return { status, line, message, getLevel, start, end, tryAgain, reset };
+  return { status, line, message, draft, getLevel, start, end, tryAgain, reset };
 }

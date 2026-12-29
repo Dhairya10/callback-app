@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import {
+  FACE_EXPRESSIONS,
   TRICKS_BY_ID,
   formatTimer,
   outcomeBackground,
@@ -124,7 +125,7 @@ export function WaitReactScreen({
 }) {
   const reducedMotion = useReducedMotion();
   const [opening, setOpening] = useState(false);
-  const face = useRandomFaces(!opening);
+  const face = useRandomFaces(FACE_EXPRESSIONS, !opening);
   const [flight, setFlight] = useState<string | null>(null);
   const ringRef = useRef<SVGCircleElement | null>(null);
   const faceRef = useRef<HTMLDivElement | null>(null);

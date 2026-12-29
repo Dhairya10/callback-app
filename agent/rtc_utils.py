@@ -4,9 +4,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 import time
-from typing import Any, AsyncIterable, Dict, Optional, Tuple
+from typing import Any, AsyncIterable, Callable, Dict, Optional, Tuple
 
 from livekit import rtc
 from livekit.agents import inference
@@ -121,7 +122,8 @@ def build_turn_taking(settings: Settings) -> Dict[str, Any]:
         "turn_handling": {
             "turn_detection": detector or "stt",
             "endpointing": {"mode": "fixed", "min_delay": turns.min_delay, "max_delay": turns.max_delay},
-            "interruption": {"mode": "vad", "min_words": 2},
+            # Goodbyes can't be interrupted, but what's said over them still counts, so keep listening.
+            "interruption": {"mode": "vad", "min_words": 2, "discard_audio_if_uninterruptible": False},
             # Start writing the reply while waiting to be sure they've finished. If they go on, it is thrown
             # away: nothing is spoken, remembered or acted on until the turn is really over.
             "preemptive_generation": {"enabled": True},
@@ -174,12 +176,31 @@ class Voice:
 
 NO_WORDS_AFTER_S = 3.0  # a voice was heard, but no words came back in this time
 _NOTE_RE = re.compile(r"^[a-z_]{1,40}$")
+MAX_NOTE_AGE_S = 600.0
 
 
-def log_mic(session: Any, room: rtc.Room, tracer: Any) -> None:
+def _number(value: Any) -> Optional[float]:
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return value if ok else None
+
+
+def _note_facts(raw: Any) -> Dict[str, Any]:
+    """Short, flat facts only. The browser is not trusted with more."""
+    facts: Dict[str, Any] = {}
+    for key, value in list(raw.items())[:30] if isinstance(raw, dict) else []:
+        if not _NOTE_RE.match(key):
+            continue
+        if isinstance(value, bool) or _number(value) is not None:
+            facts[key] = value
+        elif isinstance(value, str):
+            facts[key] = value[:160]
+    return facts
+
+
+def log_mic(session: Any, room: rtc.Room, tracer: Any, on_note: Optional[Callable[[], None]] = None) -> None:
     """
-    Write down what happened to the player's mic, to explain a "can you hear me?" later. Never what they
-    said. It only watches, and changes nothing about the call.
+    Write down what happened to the player's mic and sound, to explain a silent call or a "can you hear
+    me?" later. Never what they said. It only watches, and changes nothing about the call.
     """
     started: Dict[str, float] = {}
 
@@ -200,7 +221,11 @@ def log_mic(session: Any, room: rtc.Room, tracer: Any) -> None:
         note = parse_metadata(getattr(data, "payload", ""))
         name = str(note.get("name") or "")
         if _NOTE_RE.match(name):
-            tracer.mic(f"browser:{name}", str(note.get("detail") or "")[:80])
+            # The first notes are from before we were in the room, so they say how long ago it was.
+            ago_s = min(max((_number(note.get("agoMs")) or 0) / 1000, 0.0), MAX_NOTE_AGE_S)
+            tracer.mic(f"browser:{name}", str(note.get("detail") or "")[:160], _note_facts(note.get("data")), ago_s)
+            if on_note:
+                on_note()
         return json.dumps({"ok": True})
 
     @room.on("participant_disconnected")
