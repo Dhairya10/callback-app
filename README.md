@@ -2,110 +2,91 @@
 
 **Practise the calls you keep putting off.**
 
-Callback is a voice app for practising hard conversations in Hindi, Hinglish or English. You call Meera (HR), Papa or Rajesh (your boss), or create someone you know. After the call you see how it went and what they were thinking.
+Callback is a voice app for rehearsing hard conversations in Hindi, English or Hinglish. Call HR, your father or your boss, or create someone from your own life. After the call, you find out how it went and what they were thinking.
 
-It runs on **LiveKit** (calls), **Sarvam AI** (`saaras:v4` speech to text, `bulbul:v4-flash` voices, transliteration, and `sarvam-105b` as the secondary debrief model) and **OpenAI** (`gpt-6.2-sol` for the character, `gpt-6.3-astra` for the result, the debrief and created characters).
+**Try it: [call-back.fly.dev](https://call-back.fly.dev).** It works best on your phone, with no install or sign-up.
 
-The full design is in [the v2 spec](docs/Callback%20v2%20%E2%80%94%20Implementation%20%26%20Evaluation%20Spec.md).
+<p>
+  <img src="docs/images/home.png" width="260" align="top" alt="Home screen: call Meera from HR, Papa, or Rajesh your boss, or create someone else">
+  &nbsp;&nbsp;
+  <img src="docs/images/debrief.png" width="260" align="top" alt="After a call: three things the caller said to Papa, and the thoughts he had about each one">
+</p>
 
----
+## How it works
 
-## What's where
+1. **Call** someone and talk about anything.
+2. **See the result:** green, amber or red, with a one-line summary.
+3. **Read their thoughts** on up to three things you said.
+4. **Try again** with a trick that could help.
 
-```text
-sarvam-app/
-├── agent/                 # Python voice agent, results and debrief, private server on :8082
-│   └── config.yaml        # Characters, life facts, voices, prompts, models, timings
-├── web/                   # Next.js app
-│   └── copy.json          # Every word and button label on the screens
-├── tools/                 # Local call inspector (http://127.0.0.1:8090)
-├── tests/                 # Offline tests, no API calls
-└── docs/                  # Spec and diagrams
-```
+## Project architecture
 
----
+![Your phone's browser connects through LiveKit to a Python voice agent. During the call, Sarvam Saaras turns speech into text, GPT writes the reply and Sarvam Bulbul speaks it. The debrief after the call uses GPT and Sarvam-105B](docs/diagrams/architecture.png)
 
-## 1. Set up
+## Getting started
 
-You need **Python 3.11 or 3.12** with [**uv**](https://docs.astral.sh/uv/), **Node.js 22+**, and keys for LiveKit Cloud, Sarvam AI and OpenAI. PostHog is optional.
+You need Python 3.11 or 3.12 with [uv](https://docs.astral.sh/uv/), Node.js 22+, and keys for [LiveKit Cloud](https://cloud.livekit.io), [Sarvam AI](https://dashboard.sarvam.ai) and [OpenAI](https://platform.openai.com).
+
+**1. Install**
 
 ```bash
+git clone https://github.com/Dhairya10/callback-app.git
+cd callback-app
 uv sync --project agent
 npm --prefix web install
+```
 
+**2. Add your keys**
+
+```bash
 cp agent/.env.example agent/.env
 cp web/.env.example web/.env.local
 ```
 
-- **`agent/.env`**: `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `SARVAM_API_KEY`, `OPENAI_API_KEY`. Leave `SHEET_SECRET` empty locally.
-- **`web/.env.local`**: the same three LiveKit values. The defaults are fine for the rest.
+- `agent/.env`: `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `SARVAM_API_KEY` and `OPENAI_API_KEY`. Leave `SHEET_SECRET` empty.
+- `web/.env.local`: the same three LiveKit values.
 
----
-
-## 2. Run locally
+**3. Run**
 
 ```bash
 # Terminal 1: voice agent
 uv run --project agent python -m agent.main dev
 
-# Terminal 2: web app, then open http://localhost:3000
+# Terminal 2: website
 npm --prefix web run dev
-
-# Terminal 3 (optional): watch each call live at http://127.0.0.1:8090
-uv run --project agent python tools/inspector.py
 ```
 
-The inspector needs `DEV_TRACE=1` in `agent/.env`. It is for development only.
+Open [localhost:3000](http://localhost:3000).
 
-### Test on your phone
+**On your phone:** phone browsers only allow the mic on `https`, so run `cloudflared tunnel --url http://localhost:3000` and open the link it prints. Anyone with that link can make calls on your keys, so stop it when you're done.
 
-Phone browsers only allow the mic on `https`, so open the app through a Cloudflare tunnel. With terminals 1 and 2 running:
+## Customise it
 
-```bash
-brew install cloudflared   # once
-cloudflared tunnel --url http://localhost:3000
-```
-
-Open the `trycloudflare.com` link it prints on your phone.
-
-- The link changes every time you restart the tunnel, and created characters are saved per link.
-- Anyone with the link can make calls on your API keys, so stop the tunnel with `Ctrl+C` when you're done.
-
----
-
-## 3. Change things without code
-
-There are two files:
-
-- **[`agent/config.yaml`](agent/config.yaml)**: anything a person says or thinks, plus settings. Restart the voice agent after a change. A typo stops it from starting and tells you what to fix.
-- **[`web/copy.json`](web/copy.json)**: anything printed on a screen. Reload the page after a change, or rebuild if the app is deployed.
-
-Keep the words in curly brackets, like `{name}`. The app fills them in.
-
-| To change | Edit |
+| File | What you can change |
 |---|---|
-| Meera, Papa and Rajesh: life facts, voice, what moves them, what they can agree to | Section 1 of `agent/config.yaml` |
-| Voices for the six avatars and the friend who helps create a character | Section 1 of `agent/config.yaml` |
-| Lines that are always said word for word, like the friend's goodbye | Section 2 of `agent/config.yaml` |
-| Prompts | Section 3 of `agent/config.yaml` |
-| Models, silence timings, how long to wait for someone to finish (`turns`), the pause before a trick video replays (`tricks`) | Section 4 of `agent/config.yaml` |
-| Headings, buttons, error messages, trick titles | `web/copy.json` |
-| Ringtone | Replace [`web/public/audio/ringtone.mp3`](web/public/audio/ringtone.mp3) |
+| [`agent/config.yaml`](agent/config.yaml) | Characters, voices, prompts, models and timings. Restart the voice agent afterwards |
+| [`web/copy.json`](web/copy.json) | Every word on the screens. Reload the page afterwards |
 
-To hide "Someone else?", set `NEXT_PUBLIC_ENABLE_CUSTOM_CHARACTERS=0` in `web/.env.local` and rebuild the web app.
-
----
-
-## 4. Test
+## Tests
 
 ```bash
 uv run --project agent pytest -c agent/pyproject.toml tests -q
 npm --prefix web run typecheck
-npm --prefix web run build
 ```
 
----
+They run offline and use no API credits.
 
-## 5. Deploy to Fly.io
+## Deployment
 
-See [docs/deployment.md](docs/deployment.md) for the full guide: setting up both apps, testing them, updating, costs and common problems.
+Callback runs as two apps on Fly.io. See the [deployment guide](docs/deployment.md).
+
+## Project structure
+
+```text
+agent/    Voice agent, prompts and debrief (Python)
+web/      Website (Next.js)
+tests/    Offline tests for the voice agent
+tools/    Local call inspector for development
+docs/     Design, diagrams and deployment guide
+```
+
