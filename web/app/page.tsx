@@ -62,9 +62,9 @@ export default function CallbackApp() {
   );
 
   // The two sessions finish on their own, and need the navigation that is set up below.
-  const onResultRef = useRef<() => void>(() => {});
+  const onOverRef = useRef<(hasResult: boolean) => void>(() => {});
   const onCreatedRef = useRef<(c: CustomCharacter | null) => void>(() => {});
-  const call = useCallSession({ onResult: () => onResultRef.current() });
+  const call = useCallSession({ onOver: (result) => onOverRef.current(result !== null) });
   const create = useCreateSession({ onDone: (c) => onCreatedRef.current(c) });
 
   const endCreate = () => {
@@ -124,10 +124,10 @@ export default function CallbackApp() {
   const here = { personId: nav.personId, callNo: nav.callNo };
   const callee = person && called?.id === person.id ? called : person;
 
-  onResultRef.current = () => {
+  onOverRef.current = (hasResult) => {
     setAskingEnd(false);
     setDebriefScrollY(0);
-    navigate({ screen: "RESULT", ...here }, { replace: true });
+    navigate({ screen: hasResult ? "RESULT" : "WAIT_FAILED", ...here }, { replace: true });
   };
 
   onCreatedRef.current = (character) => {
@@ -302,7 +302,6 @@ export default function CallbackApp() {
             status={call.status}
             message={call.message}
             elapsedSec={call.elapsedSec}
-            face={call.face}
             asking={askingEnd}
             onEnd={() => (call.status === "live" ? setAskingEnd(true) : leaveCall())}
             onKeepTalking={() => setAskingEnd(false)}
@@ -346,10 +345,11 @@ export default function CallbackApp() {
           />
         )}
 
-        {screen === "WAIT_FAILED" && callee && call.result && (
+        {screen === "WAIT_FAILED" && callee && (
           <WaitFailedScreen
             person={callee}
-            result={call.result}
+            color={call.result?.color ?? null}
+            durationSec={call.elapsedSec}
             onCallAgain={() => startCountdown(callee.id)}
             onGoHome={leaveCall}
           />

@@ -29,8 +29,7 @@ from .config import (
     prompt,
 )
 from .creator import run_creator_call
-from .debrief import finalize_debrief, select_moments
-from .evaluation import build_wait_faces, judge_outcome
+from .debrief import build_debrief, build_result, read_call
 from .rtc_utils import (
     NO_WORDS_AFTER_S,
     Voice,
@@ -46,16 +45,15 @@ from .rtc_utils import (
     wait_for_player_audio,
 )
 from .sealing import open_sheet
-from .session import CallSession, ReplySegment, TurnRecord, compute_call_state, utc_now_iso
+from .session import CallSession, ReplySegment, TurnRecord, utc_now_iso
 from .store import SessionStore, is_valid_session_id, start_internal_server
 from .telemetry import TelemetryClient
-from .thought import ThoughtAndTranslitService
 from .timers import CallTimers
 from .trace import DevTracer
+from .transliterate import Transliterator
 
 logger = logging.getLogger("callback.main")
 
-LAST_THOUGHT_WAIT_S = 2.5
 GOODBYE_WAIT_S = 12.0
 GREETING_WAIT_S = 3.0
 
@@ -98,7 +96,7 @@ class CallbackVoiceAgent(Agent):
         call: CallSession,
         settings: Settings,
         voice: Voice,
-        thoughts: ThoughtAndTranslitService,
+        letters: Transliterator,
         store: SessionStore,
         telemetry: TelemetryClient,
         tracer: DevTracer,
@@ -108,14 +106,13 @@ class CallbackVoiceAgent(Agent):
         self.call = call
         self.settings = settings
         self.voice = voice
-        self.thoughts = thoughts
+        self.letters = letters
         self.store = store
         self.telemetry = telemetry
         self.tracer = tracer
         self.timers: Optional[CallTimers] = None
 
         self._tasks: set[asyncio.Task[Any]] = set()
-        self._thought_tasks: set[asyncio.Task[Any]] = set()
         self._ending = False  # somebody is saying goodbye
         self._ended = False
         self._goodbye_heard = asyncio.Event()
@@ -194,7 +191,6 @@ class CallbackVoiceAgent(Agent):
         self.replying_to = turn
         turn.turn_e2e_ms = turn.first_sentence_ms = None
         self.tracer.stt(turn.turn_index, turn.user_raw, turn.silence_before_s)
-        self.spawn(self.thoughts.romanize_user_turn(turn), f"roman-{turn.turn_index}")
 
         if self.call.wrap_up_due and not self._nudged:
             # The only thing code ever tells them during a call. It stays in their memory, so once is enough.
@@ -224,10 +220,7 @@ class CallbackVoiceAgent(Agent):
                 segment.generated += chunk
                 yield chunk
             if turn is not None:
-                # The whole reply is written, though they are still speaking. Start thinking now, so
-                # the answer is ready before the player's next turn.
                 self.tracer.llm_reply(turn.turn_index, turn.npc_raw, turn.first_sentence_ms)
-                self._start_thought(turn)
 
         async for frame in Agent.default.tts_node(self, watched(), model_settings):
             yield frame
@@ -241,29 +234,7 @@ class CallbackVoiceAgent(Agent):
             return
         if interrupted:
             self.tracer.llm_reply(turn.turn_index, turn.npc_raw, turn.first_sentence_ms, interrupted=True)
-        if interrupted or turn.eval_status == "none":
-            self._start_thought(turn)
-
-    def _start_thought(self, turn: TurnRecord) -> None:
-        task = self.spawn(self._think(turn), f"thought-{turn.turn_index}")
-        self._thought_tasks.add(task)
-        task.add_done_callback(self._thought_tasks.discard)
-
-    async def _think(self, turn: TurnRecord) -> None:
-        turn.held_silence = turn.silence_before_s >= self.settings.silence.held_silence and self._pushed_before(turn)
-        t0 = time.perf_counter()
-        if not await self.thoughts.evaluate_turn(self.call, turn):
-            return  # replaced by a newer run
-        turn.thought_ms = int((time.perf_counter() - t0) * 1000)
-        turn.npc_roman = await self.thoughts.transliterate_to_roman(turn.npc_raw)
-        self.tracer.thought(turn, compute_call_state(self.call.turns))
-        if turn.eval is not None and not self._ended:
-            await send_rpc(self.ctx.room, "face_updated", {"turnIndex": turn.turn_index, "face": turn.eval.mood})
         self.telemetry.capture_turn_logged(self.call, turn)
-
-    def _pushed_before(self, turn: TurnRecord) -> bool:
-        prev = next((t for t in reversed(self.call.turns) if t.turn_index < turn.turn_index), None)
-        return bool(prev and prev.eval and (prev.eval.pushed_back or prev.eval.brush_off))
 
     # -- goodbye -------------------------------------------------------------
 
@@ -315,7 +286,7 @@ class CallbackVoiceAgent(Agent):
         call.end_reason = reason
         call.status = "ended"
         stop_listening(self.session)
-        # Writing the result takes a few seconds, so tell the screen the call is over right away.
+        # Reading the call takes a few seconds, so tell the screen it is over right away.
         self.spawn(send_rpc(self.ctx.room, "call_ending", {"durationSec": call.duration_seconds}), "call-ending")
         if reason != "character_ended":
             try:
@@ -340,57 +311,29 @@ class CallbackVoiceAgent(Agent):
 
     async def _show_results(self, reason: str) -> None:
         call = self.call
-        to_roman = self.thoughts.transliterate_to_roman
         t0 = time.perf_counter()
         trace: Dict[str, Any] = {}
+        showing: List[asyncio.Task[None]] = []
 
-        async def debrief_draft() -> Any:
-            if not call.player_spoke:
-                return None, False
-            pending = list(self._thought_tasks)
-            if pending:
-                await asyncio.wait(pending, timeout=LAST_THOUGHT_WAIT_S)
-            return await select_moments(call, self.settings, trace_out=trace)
+        def on_result(outcome: str, headline: str) -> None:
+            # The rest of the answer is still being written, so don't hold it up.
+            showing.append(self.spawn(self._show_result(reason, outcome, headline, t0), "result"))
 
-        draft_task = self.spawn(debrief_draft(), "debrief")
-        result, call.outcome_fallback_used = await judge_outcome(call, self.settings, transliterate_fn=to_roman)
-        outcome_ms = int((time.perf_counter() - t0) * 1000)
-        eligible = result["outcome"] != "too_little"
-        call.outcome = result["outcome"]
-        call.result_payload = {**result, "debrief_eligible": eligible, "wait_faces": build_wait_faces(call)}
-        self._save()
-        self.tracer.call_end(call, reason, outcome_ms)
-        await send_rpc(
-            self.ctx.room,
-            "call_ended",
-            {
-                "outcome": result["outcome"],
-                "color": result["color"],
-                "headline": result["headline"],
-                "durationSec": call.duration_seconds,
-                "debriefEligible": eligible,
-                "waitFaces": call.result_payload["wait_faces"],
-            },
-        )
-        if not eligible:
-            draft_task.cancel()
-            return
-
-        draft: Optional[Dict[str, Any]] = None
-        try:
-            draft, call.debrief_fallback_used = await draft_task
-            if draft is not None:
-                call.debrief = await finalize_debrief(call, draft, result["outcome"], to_roman)
-        except Exception:
-            logger.exception("Debrief failed")
+        answer = await read_call(call, self.settings, on_result=on_result, trace_out=trace)
+        call.debrief_tries = int(trace.get("tries", 0))
+        if showing:
+            await showing[0]
+            if call.outcome == "too_little":
+                return
+            call.debrief = await build_debrief(call, answer, str(call.outcome), self.letters.to_roman)
         call.status = "debrief_ready" if call.debrief else "debrief_failed"
         self._save()
         self.tracer.debrief(
             latency_ms=int((time.perf_counter() - t0) * 1000),
             status=call.status,
-            fallback_used=call.debrief_fallback_used,
+            tries=call.debrief_tries,
             prompt_input=str(trace.get("prompt_input", "")),
-            raw_output=trace.get("raw_output") or {},
+            raw_output=str(trace.get("raw_output", "")),
             validated_output=call.debrief,
         )
         if call.debrief:
@@ -402,15 +345,32 @@ class CallbackVoiceAgent(Agent):
         else:
             await send_rpc(self.ctx.room, "debrief_failed", {})
 
+    async def _show_result(self, reason: str, outcome: str, headline: str, t0: float) -> None:
+        call = self.call
+        result = await build_result(call, outcome, headline, self.letters.to_roman)
+        call.outcome, call.result_payload = outcome, result
+        self._save()
+        self.tracer.call_end(call, reason, int((time.perf_counter() - t0) * 1000))
+        await send_rpc(
+            self.ctx.room,
+            "call_ended",
+            {
+                "outcome": result["outcome"],
+                "color": result["color"],
+                "headline": result["headline"],
+                "durationSec": call.duration_seconds,
+                "debriefEligible": result["debrief_eligible"],
+            },
+        )
+
 
 async def run_rehearsal_call(ctx: JobContext, settings: Settings, meta: Dict[str, Any]) -> None:
     sheet = sheet_from_metadata(meta)
     player = PlayerProfile.from_raw(meta.get("player_name"), meta.get("player_gender"))
     call = CallSession(session_id=meta["session_id"], sheet=sheet, player=player, distinct_id=meta["distinct_id"])
     voice = Voice(settings, settings.voices.speaker_for(sheet))
-    thoughts = ThoughtAndTranslitService(settings)
-    if sheet.id == "meera":
-        thoughts.name_fixes = {"Mira": "Meera", "mira": "Meera"}  # how Sarvam spells मीरा
+    # How Sarvam spells मीरा
+    letters = Transliterator({"Mira": "Meera", "mira": "Meera"} if sheet.id == "meera" else None)
     store = SessionStore()
     tracer = DevTracer(session_id=call.session_id, log_dir=store.log_dir)
 
@@ -419,7 +379,7 @@ async def run_rehearsal_call(ctx: JobContext, settings: Settings, meta: Dict[str
         call=call,
         settings=settings,
         voice=voice,
-        thoughts=thoughts,
+        letters=letters,
         store=store,
         telemetry=TelemetryClient(),
         tracer=tracer,

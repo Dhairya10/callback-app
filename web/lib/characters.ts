@@ -2,7 +2,8 @@
 
 import { copy, fill } from "./copy";
 
-export type FaceExpression = "listening" | "unmoved" | "hurt" | "surprised" | "won_over" | "pleased";
+export const FACE_EXPRESSIONS = ["listening", "unmoved", "hurt", "surprised", "won_over", "pleased"] as const;
+export type FaceExpression = (typeof FACE_EXPRESSIONS)[number];
 export type BuiltInId = "meera" | "papa" | "rajesh";
 export type CustomFaceId =
   | "woman_young"
@@ -71,7 +72,6 @@ export interface CallResultPayload {
   headline: string;
   durationSec: number;
   debriefEligible: boolean;
-  waitFaces: FaceExpression[];
 }
 
 export interface DebriefMoment {

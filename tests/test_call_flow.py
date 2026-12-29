@@ -29,13 +29,9 @@ def settings():
     return load_settings()
 
 
-class FakeThoughts:
-    async def transliterate_to_roman(self, text):
+class FakeLetters:
+    async def to_roman(self, text):
         return fallback_romanize(text)
-
-    async def evaluate_turn(self, call, turn):
-        turn.eval_status = "failed"
-        return True
 
 
 @pytest.fixture
@@ -46,23 +42,23 @@ def rig(monkeypatch, tmp_path, settings):
         sent.append((method, payload))
         return True
 
-    async def outcome(call, _settings, **_kw):
-        return {"outcome": call.test_outcome, "color": "green", "headline": "Meera will pitch 20%."}, False
-
-    async def moments(call, _settings, **_kw):
-        return {"selected": {1: ["a", "b", "c"]}, "next_time_trick": "label"}, False
+    async def read_call(call, _settings, *, on_result, trace_out):
+        trace_out["tries"] = 1
+        if call.test_outcome:
+            on_result(call.test_outcome, "Meera will pitch 20%.")
+        return call.test_answer
 
     monkeypatch.setattr(agent_main, "send_rpc", fake_rpc)
-    monkeypatch.setattr(agent_main, "judge_outcome", outcome)
-    monkeypatch.setattr(agent_main, "select_moments", moments)
+    monkeypatch.setattr(agent_main, "read_call", read_call)
     call = make_call()
     call.test_outcome = "strong"
+    call.test_answer = {"moments": [{"line": 1, "mark": "worked", "thoughts": ["a", "b", "c"]}], "next_time_trick": "label"}
     agent = agent_main.CallbackVoiceAgent(
         ctx=SimpleNamespace(room=None),
         call=call,
         settings=settings,
         voice=SimpleNamespace(speaker="x", lang="en-IN"),
-        thoughts=FakeThoughts(),
+        letters=FakeLetters(),
         store=SessionStore(tmp_path),
         telemetry=TelemetryClient(api_key=None),
         tracer=DevTracer(SID, tmp_path, enabled=False),
@@ -102,11 +98,24 @@ async def test_result_then_debrief_and_only_public_data_is_served(rig):
     await rig.agent.finish_call("disconnected")  # a second end changes nothing
     assert [m for m, _ in rig.sent] == ["call_ending", "call_ended", "debrief_ready"]
     ended = rig.sent[1][1]
-    assert set(ended) == {"outcome", "color", "headline", "durationSec", "debriefEligible", "waitFaces"}
+    assert set(ended) == {"outcome", "color", "headline", "durationSec", "debriefEligible"}
     assert rig.sent[2][1]["nextTimeTrick"] is None
     status, public = route_public_get(rig.store, f"/sessions/{SID}")
     assert status == 200 and public["status"] == "debrief_ready"
+    assert public["debrief"]["moments"][0]["player_quote"] == "I want 20%"
     assert "worry" not in json.dumps(public) and "turns" not in public
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome,sent", [("strong", ["call_ended", "debrief_failed"]), (None, ["debrief_failed"])])
+async def test_a_failed_read_says_so_and_never_guesses(rig, outcome, sent):
+    exchange(rig.call, "I want 20%", "Okay, Monday.")
+    rig.call.test_outcome, rig.call.test_answer = outcome, {}
+    await rig.agent.finish_call("player_ended")
+    await drain(rig.agent)
+    assert [m for m, _ in rig.sent] == ["call_ending", *sent]
+    _, public = route_public_get(rig.store, f"/sessions/{SID}")
+    assert public["status"] == "debrief_failed" and bool(public["result"]) is bool(outcome)
 
 
 @pytest.mark.asyncio
@@ -216,10 +225,6 @@ async def test_twenty_minutes_is_a_nudge_not_a_cut_off(settings):
 
 @pytest.mark.asyncio
 async def test_nothing_is_whispered_to_them_except_one_nudge(rig):
-    async def nothing(*_a):
-        return None
-
-    rig.agent.thoughts.romanize_user_turn = nothing
     memory = []
 
     async def remember(ctx):
@@ -375,7 +380,7 @@ def test_trace_reaches_the_inspector_but_never_the_public_store(tmp_path, settin
     buf = StringIO()
     tracer = DevTracer(SID, tmp_path, enabled=True, console=Console(file=buf, force_terminal=False, width=200))
     call = make_call()
-    turn = exchange(call, "I want 20% [really]", "Maybe next quarter.", pushed_back=True, brush_off=True)
+    turn = exchange(call, "I want 20% [really]", "Maybe next quarter.")
     call.result_payload = {"outcome": "partial", "color": "amber", "headline": "Meera said later."}
     call.outcome = "partial"
     tracer.call_start(call, settings, speaker="voice", connect_wait_ms=100)
@@ -383,11 +388,11 @@ def test_trace_reaches_the_inspector_but_never_the_public_store(tmp_path, settin
     tracer.llm_reply(1, turn.npc_raw, 700)
     tracer.tts_speak(1, "voice", 1400)
     tracer.mic("no_words", "1.2s")
-    tracer.thought(turn, call.state)
     tracer.call_end(call, "player_ended", 3000)
+    tracer.debrief(5000, "debrief_failed", 2, "{}", "", None)
     tracer.creator_done("complete", {"character": {"name": "Neha", "sealedSheet": "secret"}}, 10)
     out = buf.getvalue()
-    for marker in ("CALL STARTED", "[STT]", "[really]", "[LLM]", "[TTS]", "[MIC]", "[BG T1]", "CALL ENDED"):
+    for marker in ("CALL STARTED", "[STT]", "[really]", "[LLM]", "[TTS]", "[MIC]", "DEBRIEF", "CALL ENDED"):
         assert marker in out, marker
     assert "secret" not in out
     assert route_public_get(SessionStore(tmp_path), f"/sessions/{SID}.events.jsonl")[0] == 400

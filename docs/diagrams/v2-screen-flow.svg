@@ -4,7 +4,7 @@
   <rect x="1" y="1" width="1258" height="778" rx="11" fill="none" stroke="#30363D" stroke-width="2"/>
 
   <text x="32" y="38" fill="#F0F6FC" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="18" font-weight="bold">Callback v2 — Final 44-Artboard Screen &amp; Voice Flows</text>
-  <text x="1228" y="38" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12" text-anchor="end">Single-Page SPA · Voice-Only Character Creator · Live 6-Expression Rehearsal Calls</text>
+  <text x="1228" y="38" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12" text-anchor="end">Single-Page SPA · Voice-Only Character Creator · Rehearsal Calls Read Once at the End</text>
   <line x1="24" y1="54" x2="1236" y2="54" stroke="#21262D" stroke-width="1.5"/>
 
   <!-- ROW 1: IDENTITY & HOME -->
@@ -105,7 +105,7 @@
   <text x="1084" y="337" fill="#F2827C" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="9.5" text-anchor="middle">Delete {Name}? [Cancel | Delete]</text>
 
   <!-- ROW 3: COUNTDOWN & LIVE CALL -->
-  <text x="32" y="388" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="bold">3. 3s COUNTDOWN &amp; LIVE REHEARSAL CALL (OPEN GREETING, LIVE 6-EXPRESSION FACE, END-ONLY)</text>
+  <text x="32" y="388" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="bold">3. 3s COUNTDOWN &amp; LIVE REHEARSAL CALL (OPEN GREETING, ONE STILL PORTRAIT, END-ONLY)</text>
 
   <!-- Clean right-margin route from HOME + drops from CREATE_REVIEW & CREATE_DETAILS into COUNTDOWN -->
   <path d="M 830 196 L 830 214 L 1230 214 L 1230 404 L 136 404 L 136 418" fill="none" stroke="#58A6FF" stroke-width="1.8"/>
@@ -140,7 +140,7 @@
 
   <rect x="614" y="446" width="292" height="86" rx="8" fill="#161B22" stroke="#3FB950" stroke-width="1.8"/>
   <text x="760" y="468" fill="#F0F6FC" font-family="Menlo, Monaco, monospace" font-size="12" font-weight="bold" text-anchor="middle">CALL (On the call)</text>
-  <text x="760" y="487" fill="#7EE787" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle">00:00 count-up · Live face_updated RPC</text>
+  <text x="760" y="487" fill="#7EE787" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle">00:00 count-up · Still portrait</text>
   <text x="760" y="504" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle">End / Back -&gt; END_SHEET (Keep talking | End)</text>
 
   <line x1="906" y1="489" x2="956" y2="489" stroke="#8B949E" stroke-width="1.8"/>
@@ -149,7 +149,7 @@
 
   <rect x="964" y="446" width="228" height="86" rx="8" fill="#161B22" stroke="#8B949E" stroke-width="1.5" stroke-dasharray="5,3"/>
   <text x="1078" y="468" fill="#F0F6FC" font-family="Menlo, Monaco, monospace" font-size="11.5" font-weight="bold" text-anchor="middle">CALL_ENDED_PENDING</text>
-  <text x="1078" y="487" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle">Holds #0A0A0A black (max 6s)</text>
+  <text x="1078" y="487" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle">Holds #0A0A0A black · random faces</text>
   <text x="1078" y="504" fill="#D29922" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle">"Call ended · MM:SS" -&gt; RPC</text>
 
   <!-- ROW 4: RESULT, WAIT & THOUGHTS -->
@@ -165,7 +165,7 @@
   <path d="M 1116 544 L 1116 600 L 392 600 L 392 608" fill="none" stroke="#D29922" stroke-width="2.1"/>
   <polygon points="387,608 397,608 392,616" fill="#D29922"/>
   <rect x="646" y="591" width="212" height="16" rx="4" fill="#0D1117"/>
-  <text x="752" y="603" fill="#D29922" font-family="Menlo, Monaco, monospace" font-size="10" text-anchor="middle">call_ended (+ waitFaces)</text>
+  <text x="752" y="603" fill="#D29922" font-family="Menlo, Monaco, monospace" font-size="10" text-anchor="middle">call_ended</text>
 
   <rect x="32" y="616" width="200" height="108" rx="8" fill="#161B22" stroke="#30363D" stroke-width="1.5"/>
   <text x="132" y="640" fill="#F0F6FC" font-family="Menlo, Monaco, monospace" font-size="12" font-weight="bold" text-anchor="middle">RESULT_SHORT</text>
@@ -185,7 +185,7 @@
 
   <rect x="580" y="616" width="204" height="108" rx="8" fill="#161B22" stroke="#D29922" stroke-width="1.5"/>
   <text x="682" y="640" fill="#F0F6FC" font-family="Menlo, Monaco, monospace" font-size="12" font-weight="bold" text-anchor="middle">WAIT_REACT</text>
-  <text x="682" y="659" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10.5" text-anchor="middle">White ring + up to 3 faces</text>
+  <text x="682" y="659" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10.5" text-anchor="middle">White ring + random faces</text>
   <text x="682" y="677" fill="#8B949E" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle">(WAIT_FAILED if missing)</text>
   <text x="682" y="695" fill="#A5D6FF" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle">0.9s morph -&gt; DEBRIEF</text>
 

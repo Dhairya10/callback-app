@@ -1,9 +1,10 @@
 "use client";
 
 import React from "react";
-import { formatTimer, type FaceExpression, type Person } from "@/lib/characters";
+import { formatTimer, type Person } from "@/lib/characters";
 import { copy, fill } from "@/lib/copy";
 import type { CallStatus } from "@/hooks/useCallSession";
+import { useRandomFaces } from "@/hooks/useRandomFaces";
 import { RoundFace } from "./CharacterAvatar";
 import { PhoneIcon } from "./Icons";
 import { Sheet } from "./Sheet";
@@ -18,13 +19,12 @@ export function EndButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-/** Calling, on the call, and the moment after it while the result is being written. */
+/** Calling, on the call, and the moment after it while the AI reads it. */
 export function CallScreen({
   person,
   status,
   message,
   elapsedSec,
-  face,
   asking,
   onEnd,
   onKeepTalking,
@@ -36,7 +36,6 @@ export function CallScreen({
   status: CallStatus;
   message: string;
   elapsedSec: number;
-  face: FaceExpression;
   /** "End the call?" is open. */
   asking: boolean;
   onEnd: () => void;
@@ -45,14 +44,17 @@ export function CallScreen({
   onCallAgain: () => void;
   onGoHome: () => void;
 }) {
-  if (status === "ending" || status === "ended") {
+  const over = status === "ending" || status === "ended";
+  const waitingFace = useRandomFaces(over);
+
+  if (over) {
     return (
       <main className="screen outcome" style={{ backgroundColor: "#0A0A0A" }}>
         <p className="outcome-timer" role="status">
           {fill(copy.result.callEnded, { time: formatTimer(elapsedSec) })}
         </p>
         <div className="outcome-center">
-          <RoundFace faceId={person.faceId} face={face} size={180} blink />
+          <RoundFace faceId={person.faceId} face={waitingFace} size={180} blink />
         </div>
         <div className="outcome-actions" style={{ height: 80 }} />
       </main>
@@ -78,7 +80,7 @@ export function CallScreen({
       <div className="call-face">
         <div className="call-face-box">
           {ringing && <span className="call-ring" />}
-          <RoundFace faceId={person.faceId} face={face} size={180} blink={!failed} />
+          <RoundFace faceId={person.faceId} size={180} blink={!failed} />
         </div>
       </div>
       {failed ? (

@@ -8,7 +8,6 @@ import {
   type CustomCharacter,
   type DebriefMoment,
   type DebriefPayload,
-  type FaceExpression,
   type Person,
   type PlayerProfile,
   type TrickId,
@@ -32,31 +31,25 @@ export type CallStatus =
   | "idle"
   | "calling" // the mic question, then ringing
   | "live"
-  | "ending" // over, and the result is being written
+  | "ending" // over, and the AI is reading the call
   | "ended"
   | "failed"; // couldn't start, or the connection never came back
 
 export type DebriefStatus = "idle" | "loading" | "ready" | "failed";
 
 const PICK_UP_TIMEOUT_MS = 35_000;
-const RESULT_BY_RPC_MS = 9_000; // the agent takes up to about 8 s to write a result
+const RESULT_BY_RPC_MS = 14_000; // the agent gives up on its first try after 12 s
 const DEBRIEF_BY_RPC_MS = 8_000;
 const POLL_MS = 2_000;
 const POLL_FOR_MS = 30_000;
 
-const FACES: FaceExpression[] = ["listening", "unmoved", "hurt", "surprised", "won_over", "pleased"];
-const isFace = (v: unknown): v is FaceExpression => FACES.includes(v as FaceExpression);
-
 function toResult(raw: Record<string, any>, durationSec: unknown): CallResultPayload {
-  const faces = (raw.waitFaces ?? raw.wait_faces ?? []) as unknown[];
-  const waitFaces = Array.isArray(faces) ? faces.filter(isFace).slice(0, 3) : [];
   return {
     outcome: String(raw.outcome ?? ""),
     color: raw.color === "green" || raw.color === "red" ? raw.color : "amber",
     headline: String(raw.headline || copy.result.noHeadline),
     durationSec: Number(durationSec) || 0,
     debriefEligible: Boolean(raw.debriefEligible ?? raw.debrief_eligible),
-    waitFaces: waitFaces.length ? waitFaces : ["unmoved"],
   };
 }
 
@@ -67,18 +60,18 @@ function toDebrief(raw: Record<string, any>): DebriefPayload | null {
   return { moments, nextTimeTrick: TRICKS_BY_ID[trick] ? trick : null };
 }
 
-export function useCallSession(options: { onResult: (result: CallResultPayload) => void }) {
+/** `onOver` gets the result, or null if the AI couldn't read the call at all. */
+export function useCallSession(options: { onOver: (result: CallResultPayload | null) => void }) {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [status, setStatusState] = useState<CallStatus>("idle");
   const [message, setMessage] = useState("");
   const [elapsedSec, setElapsedSec] = useState(0);
-  const [face, setFace] = useState<FaceExpression>("listening");
   const [result, setResult] = useState<CallResultPayload | null>(null);
   const [debrief, setDebrief] = useState<DebriefPayload | null>(null);
   const [debriefStatus, setDebriefStatus] = useState<DebriefStatus>("idle");
 
-  const onResultRef = useRef(options.onResult);
-  onResultRef.current = options.onResult;
+  const onOverRef = useRef(options.onOver);
+  onOverRef.current = options.onOver;
 
   const statusRef = useRef<CallStatus>("idle");
   const runRef = useRef(0); // goes up with every call, so late answers from an old one are ignored
@@ -163,7 +156,6 @@ export function useCallSession(options: { onResult: (result: CallResultPayload) 
     setSessionId(null);
     setMessage("");
     setElapsedSec(0);
-    setFace("listening");
     setResult(null);
     setDebrief(null);
     setDebriefStatus("idle");
@@ -188,8 +180,14 @@ export function useCallSession(options: { onResult: (result: CallResultPayload) 
       setDebrief(payload);
       setDebriefStatus(payload ? "ready" : "failed");
       leaveRoom();
+      if (statusRef.current === "ended") return;
+      // It failed before there was even a result.
+      stopClock();
+      setMessage("");
+      setStatus("ended");
+      onOverRef.current(null);
     },
-    [leaveRoom]
+    [leaveRoom, setStatus, stopClock]
   );
 
   const showResult = useCallback(
@@ -204,7 +202,7 @@ export function useCallSession(options: { onResult: (result: CallResultPayload) 
       setStatus("ended");
       if (payload.debriefEligible) setDebriefStatus("loading");
       else leaveRoom();
-      onResultRef.current(payload);
+      onOverRef.current(payload);
     },
     [leaveRoom, setStatus, stopClock, stopRinging]
   );
@@ -225,7 +223,10 @@ export function useCallSession(options: { onResult: (result: CallResultPayload) 
         deadline = Date.now() + POLL_FOR_MS;
       }
       if (saved?.status === "debrief_ready") finishDebrief(toDebrief(saved.debrief ?? {}));
-      if (saved?.status === "debrief_failed") finishDebrief(null);
+      if (saved?.status === "debrief_failed") {
+        if (saved.duration_seconds) setElapsedSec(saved.duration_seconds);
+        finishDebrief(null);
+      }
 
       const done = statusRef.current === "ended" && (debriefDoneRef.current || saved?.result?.debrief_eligible === false);
       if (done) {
@@ -315,9 +316,6 @@ export function useCallSession(options: { onResult: (result: CallResultPayload) 
               setStatus("live");
               clockRef.current = setInterval(() => setElapsedSec(Math.floor((Date.now() - startedAt) / 1000)), 500);
             }),
-            face_updated: guarded((p) => {
-              if (statusRef.current === "live" && isFace(p.face)) setFace(p.face);
-            }),
             no_sound: guarded((p) => {
               if (statusRef.current === "live") setMessage(p.active ? MESSAGES.noSound : "");
             }),
@@ -330,8 +328,9 @@ export function useCallSession(options: { onResult: (result: CallResultPayload) 
                 }, DEBRIEF_BY_RPC_MS);
               }
             }),
-            debrief_ready: guarded((p) => finishDebrief(toDebrief(p))),
-            debrief_failed: guarded(() => finishDebrief(null)),
+            // Without a result on screen, the saved copy says whether there is one.
+            debrief_ready: guarded((p) => (statusRef.current === "ended" ? finishDebrief(toDebrief(p)) : poll())),
+            debrief_failed: guarded(() => (statusRef.current === "ended" ? finishDebrief(null) : poll())),
           },
           stopRinging
         );
@@ -397,7 +396,6 @@ export function useCallSession(options: { onResult: (result: CallResultPayload) 
     status,
     message,
     elapsedSec,
-    face,
     result,
     debrief,
     debriefStatus,

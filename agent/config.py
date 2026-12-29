@@ -81,7 +81,6 @@ class SilenceSettings:
     check_in: float = 10.0
     second_check: float = 12.0
     goodbye: float = 13.0
-    held_silence: float = 3.0
     vad_min_silence_ms: int = 250
 
 
@@ -133,9 +132,7 @@ class Settings:
     creator: CreatorSettings = field(default_factory=CreatorSettings)
     stt: STTSettings = field(default_factory=STTSettings)
     character: ModelSettings = field(default_factory=ModelSettings)
-    thought: ModelSettings = field(default_factory=lambda: ModelSettings(timeout_seconds=12.0))
-    outcome: ModelSettings = field(default_factory=lambda: ModelSettings("openai", "gpt-6.3-astra", "low", 6.0))
-    debrief: ModelSettings = field(default_factory=lambda: ModelSettings("openai", "gpt-6.3-astra", "medium", 20.0))
+    debrief: ModelSettings = field(default_factory=lambda: ModelSettings("openai", "gpt-6.3-astra", "medium", 12.0))
     creation: ModelSettings = field(default_factory=lambda: ModelSettings("openai", "gpt-6.3-astra", "medium", 30.0))
 
 
@@ -176,9 +173,6 @@ _PROMPT_WORDS: Dict[str, str] = {
     "write_character": "answer_format* hidden_sheet_guide* max_home_line",
     "update_character": "answer_format* hidden_sheet_guide* max_home_line",
     "hidden_sheet_guide": "",
-    "thoughts": "answer_format*",
-    "result": "answer_format*",
-    "rewrite_headline": "answer_format*",
     "debrief": "answer_format*",
 }
 _CALL_LINES = ("no_sound", "check_in", "second_check", "goodbye")
@@ -188,10 +182,6 @@ _LINE_WORDS: Dict[str, str] = {
     "creator_closing": "",
     "greeting_backup": "",
     **{f"created_characters.{k}": "" for k in _CALL_LINES},
-    "headlines.said_yes": "name",
-    "headlines.said_no": "name",
-    "headlines.no_clear_yes": "name",
-    "headlines.never_asked": "",
     "headlines.too_short": "name",
     "headlines.too_short_long_name": "",
 }

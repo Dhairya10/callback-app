@@ -18,9 +18,9 @@ This specification is the complete engineering blueprint for updating **Callback
 | **Player Identity** | Pick fictional persona (**Aditi** or **Rohan**) in `sessionStorage` | **You are yourself:** `What’s your name?` (`<= 20` chars) + `Pick your avatar` (Woman `#2B4166` / Man `#4A3A66` / `Skip` `#33332F` initial), saved in `localStorage` & editable from `Home` |
 | **`Home` Screen** | WhatsApp Inbox (`Meera`, `Papa`, `Mr. Murthy`) → 4-bubble chat history | **Stacked Character Panels:** `Meera (HR)` `#3B4A5E` → `Papa` `#51435A` → `Rajesh (Boss)` `#564E49` + `64px` `#262624` **`Someone else?`** row + fixed `60px` `#45689E` Tricks bar. Saved custom characters (`#35525A`) sit newest-first at the top (`180px` panels). Subtitles describe **what the person is like**, never a topic |
 | **Create Your Own Character** | Not present | **Voice-Only LiveKit Intake Call (`#262624`):** A start screen with a green call button, then no countdown or ringing; a dedicated warm, nameless friend voice speaks first (`"So, who do you want to talk about?"`). Screen shows **only the app's spoken line** + 5 white audio bars + red End (`2s` thinking pause wait, max 6 easy questions). Early End preserves even half-sentences → opens **`CreateReview`** (`#35525A` code-assigned avatar from **36 drawn SVGs**, editable via Pencil `CreateEdit`) |
-| **Call Entry & Live Call** | Immediate mic prompt; static `listening` face; `[Chat]` + `[End]`; 10-min cutoff | **3s cancelable `Countdown` (`3 → 2 → 1`)** before mic prompt/ringtone; **live 6-expression avatar** (all **54 SVGs** drawn: 18 built-in + 36 custom) via `face_updated` RPC; **`End` is the only button**; **no time limit** |
+| **Call Entry & Live Call** | Immediate mic prompt; static `listening` face; `[Chat]` + `[End]`; 10-min cutoff | **3s cancelable `Countdown` (`3 → 2 → 1`)** before mic prompt/ringtone; **one still portrait** during the call, and random expressions (all **54 SVGs** drawn: 18 built-in + 36 custom) while the AI reads it afterwards; **`End` is the only button**; **no time limit** |
 | **Gameplay & Earning `Green`** | `gemini-decision-2` 20-flag judge + `rules.py` 0–100 point math + `guard.py` rupee/% rewriter | **Unified Character Sheet** (`gpt-6.2-sol`): their own greeting, distinct `what_moves_them` lever, 3 ambient `life_facts`, and a **realistic `authority_ceiling`**. The character runs the conversation and decides for itself when it has been convinced (§3.2) |
-| **Result (`<= 40c`) & Thoughts** | Hardcoded numeric table & hang-up headlines (`"Papa hung up."`) | **Green** (*specific agreement within authority*), **Amber** (*polite brush-off, main thing still open, **or no ask made***), **Red** (*refused or caller caved*). The result always matches what was said on the call. AI writes `<= 40-char` headline in caller's own numbers/words; **never says who hung up**. Holds `#0A0A0A` `"Call ended · MM:SS"` until ready. Created characters also get **`"Not quite like {Name}? / Add more about her"`** on `Thoughts` |
+| **Result (`<= 40c`) & Thoughts** | Hardcoded numeric table & hang-up headlines (`"Papa hung up."`) | **Green** (*specific agreement within authority*), **Amber** (*polite brush-off, main thing still open, **or no ask made***), **Red** (*refused or caller caved*). The result always matches what was said on the call: one AI request reads the whole transcript after it ends (§4). AI writes `<= 40-char` headline in caller's own numbers/words; **never says who hung up**. Holds `#0A0A0A` `"Call ended · MM:SS"` until ready. Created characters also get **`"Not quite like {Name}? / Add more about her"`** on `Thoughts` |
 
 ### 1.1 Gameplay Decisions (Dec 28 review)
 
@@ -72,15 +72,16 @@ flowchart TD
 
   COUNTDOWN -->|"After 1"| CALLING["CALLING\nAsk mic -> /api/token -> Ring"]
   CALLING -->|"End before pickup"| HOME
-  CALLING -->|"call_started RPC"| CALL["CALL (On the call)\nFirst name only · 00:00 count-up\nLive 6 faces · End -> END_SHEET"]
+  CALLING -->|"call_started RPC"| CALL["CALL (On the call)\nFirst name only · 00:00 count-up\nStill portrait · End -> END_SHEET"]
   CALL -->|"End confirmed / farewell"| PENDING["CALL_ENDED_PENDING\n#0A0A0A 'Call ended · MM:SS'"]
 
   PENDING -->|"Too little said"| SHORT["RESULT_SHORT\nBlack #0A0A0A\n'{Name} was just getting started.'"]
   PENDING -->|"Anything to judge"| RESULT["RESULT\nGreen / Amber (incl. No Ask) / Red\nAI <= 40-char outcome line"]
-  RESULT -->|"Tap CTA"| WAIT["WAIT_REACT\nWhite ring + 3 waitFaces"]
+  RESULT -->|"Tap CTA"| WAIT["WAIT_REACT\nWhite ring + random faces"]
   WAIT -->|"debrief_ready"| DEBRIEF["DEBRIEF (Thoughts)\nQuotes + 3 thoughts\n+ Next time, try (Amber/Red)\n+ Not quite like {Name}? link (Custom)"]
   WAIT -->|"debrief_failed"| FAILED["WAIT_FAILED\nUnmoved face + Call again / Home"]
   RESULT -.->|"Fast-path if ready"| DEBRIEF
+  PENDING -->|"The AI failed twice"| FAILED
   DEBRIEF <-->|"Tap Next time, try"| TRICK_ONE["TRICK_SINGLE\n1 card · preserves scrollY"]
   DEBRIEF -->|"Tap Not quite like {Name}?"| C_EDIT
   C_EDIT -->|"Save, when opened from DEBRIEF"| C_DET
@@ -104,7 +105,7 @@ flowchart TD
   - **Marks & action colors:** Worked highlight `rgba(123, 216, 143, 0.38)` / `#7BD88F`; Call circle `#7BD88F`; Missed `#F2C46D`; Hurt `#F2827C`; End button `#D93D42`.
 - **All 54 Expression SVGs Ready in Wireframes (`WaitFaces.dc.html` + `CharacterFaces.dc.html`):**
   - All **18 built-in SVGs** (`Meera`, `Papa`, `Rajesh` × 6 expressions) and all **36 created-character SVGs** (`woman_young`, `woman_middle`, `woman_older`, `man_young`, `man_middle`, `man_older` × 6 expressions on `#35525A`) are **100% drawn in the wireframe HTML** and extract directly into [web/components/CharacterAvatar.tsx](../web/components/CharacterAvatar.tsx).
-  - **6 Expression Triggers (`WaitFaces.dc.html`):**
+  - **6 Expressions (`WaitFaces.dc.html`).** The app no longer picks one by mood. `listening` is the still portrait, `unmoved` is for `WAIT_FAILED`, and `useRandomFaces` goes through all six at random while the AI reads the call. The wireframe's triggers are kept here for reference:
     1. `listening` — *At the start*
     2. `unmoved` — *Nothing new in what you said* (also shown on `WAIT_FAILED`)
     3. `hurt` — *You blamed, compared or threatened* (`-5deg` tilt)
@@ -202,8 +203,10 @@ flowchart TD
    - Identical across built-in and created characters (`d5` — only first name, neutral surface `#3B4A5E`/`#51435A`/`#564E49`/`#35525A`, face, and voice change).
    - `COUNTDOWN` (`3 → 2 → 1`, `1s` digits, `120px` number, the words keep at least `208px`, the picture is at most `390px` tall and shrinks first on short screens, `0.3s` expand / `0.4s` shrink, visibility-pause, `CANCEL` / Back aborts before mic prompt).
    - `CALLING` (asks mic → `/api/token` `mode: "call"` → ringtone + pulsing white ring; `End` before pickup → `HOME` with no Result).
-   - `CALL` (`00:00` count-up with no time limit, live `face_updated` RPC across all 6 expressions, single `#D93D42` `End` button opening `END_SHEET`: `"End the call?"` → `[KEEP TALKING]` | `[END]`).
-   - `CALL_ENDED_PENDING` (holds `#0A0A0A` black with `"Call ended · MM:SS"` and no `End` button until `call_ended` RPC arrives).
+   - `CALL` (`00:00` count-up with no time limit, one still portrait, single `#D93D42` `End` button opening `END_SHEET`: `"End the call?"` → `[KEEP TALKING]` | `[END]`).
+   - `CALL_ENDED_PENDING` (holds `#0A0A0A` black with `"Call ended · MM:SS"` and no `End` button until `call_ended` RPC arrives. The face changes at random every `0.9s`, except with reduced motion).
+   - `WAIT_REACT` works as drawn (ring, line, thoughts rising), with random faces instead of faces from the call.
+   - `WAIT_FAILED` keeps the color of the result. If the AI failed before there was one, it is black, with `CALL AGAIN` solid.
 2. **`RESULT`, `RESULT_SHORT`, `WAIT_REACT`, `WAIT_FAILED`, `DEBRIEF` & `TRICKS` (Notes `e1`–`e9`, `d6`, `f1`–`f2`):**
    - **`RESULT_SHORT` (too little was said to judge, whatever the length):** Black `#0A0A0A` background, `"{Name} was just getting started."`, `"Say a little more next time to see what {Name} was thinking."` *(proposed copy, replaces the one-minute line)*, **`CALL AGAIN`** (`#F2F2F0` solid) | **`HOME`** (outline). A clear yes or no always gets the full `RESULT`, even after 40 seconds.
    - **`RESULT` (every other call):** `#0F2E26` / `#38280C` / `#3A1214` bg + `"Call ended · MM:SS"` + `180×180` face + `<= 40-char` headline + `"SEE WHAT {NAME} WAS THINKING"`.
@@ -219,7 +222,7 @@ flowchart TD
 
 Our Python LiveKit Worker ([agent/main.py](../agent/main.py)) handles **both** voice experiences inside a single warm worker process—keeping **100% of OpenAI, Sarvam, prompt, and `sealedSheet` encryption logic in Python** (`web/` never needs `OPENAI_API_KEY` or `SARVAM_API_KEY`).
 
-![Callback v2 Dual-Mode LiveKit Worker & 3-Layer Evaluation](./diagrams/v2-evaluation-architecture.png)
+![Callback v2 Dual-Mode LiveKit Worker & One-Read Evaluation](./diagrams/v2-evaluation-architecture.png)
 
 <details>
 <summary>Mermaid source</summary>
@@ -229,7 +232,7 @@ flowchart LR
   subgraph Browser["Browser (Next.js 15)"]
     C_UI["CREATE CALL & EDIT UI\ncreator_prompt RPC + 5 white bars\ncharacter_created -> localStorage\nPencil Save -> /api/character/edit"]
     TOK["POST /api/token\nmode: 'create' | 'call'\nCreates room + sends sheet to agent server to server"]
-    CALL_UI["LIVE REHEARSAL CALL UI\n00:00 Timer + 54 Drawn SVGs"]
+    CALL_UI["LIVE REHEARSAL CALL UI\n00:00 Timer + still portrait"]
     OUT_UI["RESULT & THOUGHTS UI\n#0A0A0A pending -> Green/Amber/Red\nWAIT_REACT -> DEBRIEF"]
   end
 
@@ -241,23 +244,16 @@ flowchart LR
     CB["Saaras v4 STT -> gpt-6.2-sol -> Bulbul v4 Flash TTS\nOwn greeting · Distinct what_moves_them + 3 life_facts\nNo script: the character runs the call\nLLM decides when to agree and when to wrap up · Authority ceiling · NOT TOO NICE"]
   end
 
-  subgraph Layer1["Layer 1: Per-Turn Micro-Evaluator (thought.py)"]
-    L1["heard -> means -> decided + mood (6 faces) + impact\nUpdates call state for the result and debrief only\nSarvam /transliterate + live face_updated RPC"]
-  end
-
-  subgraph EndEval["End-of-Call Parallel Evaluation"]
-    L2["Layer 2: Outcome & Headline (evaluation.py)\nReads what was actually said\nGreen / Amber (incl. No Ask) / Red / too little said\n<=40c, zero hang-up words"]
-    L3["Layer 3: Debrief Selector (debrief.py)\n1-3 verbatim user_roman quotes + thoughts + trick"]
+  subgraph EndEval["After the call (agent/debrief.py)"]
+    READ["One gpt-6.3-astra request reads the whole transcript\nWritten first: outcome + headline\nThen: 1-3 moments with thoughts + trick"]
   end
 
   C_UI <--> ModeA
   TOK --> ModeA & ModeB
   CALL_UI <--> ModeB
-  ModeB -.-> Layer1
-  Layer1 -.->|"face_updated RPC"| CALL_UI
-  ModeB --> L2 & L3
-  L2 -->|"call_ended RPC"| OUT_UI
-  L3 -->|"debrief_ready RPC / :8082"| OUT_UI
+  ModeB -->|"call over"| READ
+  READ -->|"call_ended RPC"| OUT_UI
+  READ -->|"debrief_ready RPC / :8082"| OUT_UI
 ```
 
 </details>
@@ -395,36 +391,29 @@ LiveKit's cloud end-of-turn detector listens for whether the player *sounds* fin
 
 ---
 
-## 4. The 3-Layer Evaluation Architecture (`agent/thought.py`, `agent/evaluation.py`, `agent/debrief.py`)
+## 4. Evaluation: One Read of the Whole Call (`agent/debrief.py`)
 
-### 4.1 Call State: What Has Happened So Far (`agent/session.py`)
-**Nothing here steers the character.** It feeds the live face, thoughts, result fallback and debrief. The earlier check on whether a yes was allowed is gone: it was only ever an instruction, never a guard, and it kept reminding them of a negotiation.
+**Nothing is judged while the call is going on.** When it ends, one `gpt-6.3-astra` request reads the full transcript and returns everything the result and debrief need. The earlier per-reply thoughts, live moods and call state are gone: they doubled the requests, almost every mood came out as `unmoved`, and lines were judged without knowing how the call ended.
 
-1. **After each reply,** Layer 1 updates `session.state`: `pushed_back`, `brush_off_tried`, `moved_by`, `temperature` (`warm` | `cold`), `hurt_count`, `main_ask`, and `agreed` / `refused` in their own words.
-2. **A yes always stands.** If characters give in too easily, fix that character's instructions, not the code.
-3. **`end_call` is the only tool.** A tool that rejects a yes would be too late, because the line is already being spoken.
-4. **Split sentences count as one turn.** Player turns with no reply between them are joined.
-5. **Record what was heard.** Replies are saved from LiveKit's `conversation_item_added` event, which holds only the part that was played when the player talks over someone.
+### 4.1 What Counts as Said (`agent/session.py`)
+1. **Split sentences count as one turn.** Player turns with no reply between them are joined.
+2. **Record what was heard.** Replies are saved from LiveKit's `conversation_item_added` event, which holds only the part that was played when the player talks over someone.
+3. **A yes always stands.** If characters give in too easily, fix that character's instructions, not the code.
+4. **`end_call` is the only tool.** A tool that rejects a yes would be too late, because the line is already being spoken.
 
-### 4.2 Layer 1 — Async Per-Turn Micro-Evaluator & Live 6-Face RPC (`agent/thought.py`)
-Runs in background after each reply (`0ms` voice latency). It is the **only** source for faces, marks and the call state in §4.1, so they can't disagree:
-- Outputs `{heard, means, decided, mood, impact, state}`, all text in English letters only (via Sarvam `/transliterate` + Roman scrubber).
-- Fires `perform_rpc("face_updated", {"turnIndex": turn.turn_index, "face": mood})` using the exact `WaitFaces.dc.html` triggers:
-  - `unmoved` (*nothing new in what you said*), `hurt` (*blamed, compared or threatened*), `surprised` (*asked a good question*), `won_over` (*reached what they care about*), `pleased` (*moved them a little*).
-- Tags `impact` for Debrief marks (`e3`):
-  - **`"worked"`** (`green` highlight): Reached `what_moves_them` or pinned down specifics past a brush-off.
-  - **`"missed"`** (`amber` underline): **Took a vague promise (`"I'll try"` / `"next quarter"`), made a weak ask, or walked past what worried them** (e.g., `DebriefPapa.dc.html` Moment 2: citing 12 months savings without answering *"Par agar nahi chala toh?"*).
-  - **`"hurt"`** (`red` underline): Triggered `what_shuts_them_down` (blamed, compared, dismissed, or threatened).
-  - **`"neutral"`**: Excluded from Debrief candidates.
-- **Held silence:** the v1 check depends on the old offer system. In v2, code passes in `held_silence: true` when the player stayed quiet for `3s+` after a pushback or brush-off, so `Hold the silence` can still be noticed.
+### 4.2 The Request
+- **In:** the person (personality, what moves them, what shuts them down, their brush-off, the most they can agree to) and every line, numbered, with who said it. A pause of `3s+` before a player's line is included, for `Hold the silence`.
+- **Out:** `{ outcome, headline, moments: [{ line, mark, thoughts[3] }], next_time_trick }`, in that order. The prompt is `debrief` in `agent/config.yaml`.
+- **Streamed:** `call_ended` is sent as soon as `outcome` and `headline` are written, so the result doesn't wait for the moments.
+- **When it fails:** `12s` to write the headline, then as long again for the rest. Before the headline it is tried once more, then `debrief_failed` is sent and there is no result. After the headline it is not tried again, because a second answer could disagree with what is already on screen. **The app never guesses a result.**
 
-### 4.3 Layer 2 — End-of-Call Outcome & `<= 40-char` Headline Judge (`agent/evaluation.py`, Notes `e1`, `e7`, `k1`, `g3`)
+### 4.3 Outcome & Headline (Notes `e1`, `e7`, `k1`, `g3`)
+Code maps each outcome to its color, so the two can never disagree. Call length plays no part.
 
-One LLM call (`gpt-6.3-astra`, running alongside `debrief.py` during the `#0A0A0A` `"Call ended"` hold) reads **what was actually said** and returns `{ outcome, headline }`. Code maps each outcome to its color, so the two can never disagree. Call length plays no part.
-
-- **Too little said:** the LLM may return `outcome = "too_little"` when there was no real conversation. That shows `RESULT_SHORT`. If the player never spoke at all, code sets this without an LLM call. A clear yes or no is never `too_little`.
+- **Too little said:** the LLM may return `outcome = "too_little"` when there was no real conversation. That shows `RESULT_SHORT`. If the player never spoke at all, code sets this without an LLM call.
 - **Got less than they asked for:** Green if they agreed to something specific that is better than where things stood (asked for five days, settled on three). Amber if the main thing is still open. Red if they settled for something that was already the case or already on offer, going by what was said.
-- **Calls can be about anything,** so no character has a ready-made result or headline. The LLM works both out from the call.
+- **Calls can be about anything,** so no character has a ready-made result or headline.
+- **The headline is shown as the LLM wrote it,** with Hindi letters changed to English ones. The prompt asks for 40 characters at most; a longer one is shown smaller, never cut or replaced.
 
 | Color | Outcome Slug | Exact Criterion (`e1`, `k1`) | Sample `<= 40-char` Headlines (`g3` & Artboards) |
 |---|---|---|---|
@@ -432,13 +421,11 @@ One LLM call (`gpt-6.3-astra`, running alongside `debrief.py` during the `#0A0A0
 | **AMBER** (`#38280C`) | `"partial"` \| `"no_ask"` | **(a) Vague promise / polite brush-off**, **(b) the main thing is still open**, OR **(c) never asked for anything (`"no_ask"`)**, including calls that stayed off topic. | • `"Meera will “see next quarter”."`<br>• `"Papa will think about it."`<br>• `"Rajesh said he’ll try."`<br>• **`"You never asked for anything."`** |
 | **RED** (`#3A1214`) | `"no_deal"` | **They refused**, **or you gave up what you wanted**. | • `"Meera said no."`<br>• `"Papa said no."`<br>• `"You’re keeping the job."`<br>• `"You agreed to work the weekend."` |
 
-**Checks on the headline.** They **never change the color**:
-   - **What is checked:** 1 to 40 characters, English letters only, and no hang-up words (`e1`), like "hung up" or "ended the call".
-   - **If it fails, the LLM writes it again,** once, knowing what was wrong (`rewrite_headline` in `agent/config.yaml`, up to `4s`). If that fails too, a plain backup is shown, like `"{Name} said yes."`
-   - **`6s` timeout:** v1 debriefs on this model took 3.2–4.2s, so a 2.5s limit would often fall back. On timeout, use `session.state`: `agreed` → Green (`"{Name} said yes."`), `refused` → Red (`"{Name} said no."`), otherwise Amber (`"{Name} didn’t say yes."`).
-
-### 4.4 Layer 3 — Debrief Selector (`agent/debrief.py`, Notes `e3`, `e4`, `d6`)
-- Runs concurrently with Layer 2, and its result is dropped if the outcome is `too_little`; selects `1–3` chronological moments, attaches verbatim `turn.user_roman`, formats 3-step thoughts, and selects `next_time_trick` (`None` on Green; best of `"label" | "ask_how_what" | "exact_numbers" | "hold_silence"` on Amber/Red).
+### 4.4 Moments & Trick (Notes `e3`, `e4`, `d6`)
+- **Marks:** **`"worked"`** (`green` highlight): reached what moves them, or pinned down specifics past a brush-off. **`"missed"`** (`amber` underline): took a vague promise, asked weakly, or walked past what worried them. **`"hurt"`** (`red` underline): did what shuts them down, or blamed, insulted or threatened them.
+- **Quotes are the player's real words.** The LLM gives only the line number. Code adds the quote, and drops a moment whose line isn't the player's.
+- **English letters only:** Sarvam `/transliterate`, only for the text that is shown (`agent/transliterate.py`).
+- **`next_time_trick`:** none on Green; best of `"label" | "ask_how_what" | "exact_numbers" | "hold_silence"` on Amber and Red.
 
 ---
 
@@ -462,12 +449,11 @@ One LLM call (`gpt-6.3-astra`, running alongside `debrief.py` during the `#0A0A0
 | `create` | Agent → Web | `character_created` | `{"empty": false, "character": {"id", "name", "contactTitle", "homeLine", "description", "faceId", "gender", "sealedSheet", "intake"}}` or `{"failed": true}` | Auto-saves to `localStorage` & opens `CREATE_REVIEW` (or `HOME` if `empty: true`, or the `Try again` message if `failed: true`) |
 | `both` | Agent → Web | `no_sound` | `{"active": true \| false}` | Toggles `"We can’t hear you. Check your mic."` |
 | `both` | Web → Agent | `mic_note` | `{"name": "page_hidden", "detail": ""}` | None. Only written to the mic log |
-| `both` | Web → Agent | `end_call` | `{}` | On `create`: immediate wrap with partial STT; On `call`: parallel Outcome + Debrief |
+| `both` | Web → Agent | `end_call` | `{}` | On `create`: immediate wrap with partial STT; On `call`: the one read of the transcript |
 | `call` | Agent → Web | `call_started` | `{"startedAtMs": 1766...}` | Stops ringtone, starts `00:00` count-up timer |
-| `call` | Agent → Web | `face_updated` | `{"turnIndex": 2, "face": "surprised"}` | Animates `180×180` `NpcAvatar` live across the 6 expressions |
-| `call` | Agent → Web | `call_ending` | `{"durationSec"}` | Sent the moment the call is over, whoever ended it. Shows `"Call ended · MM:SS"` while the result is written |
-| `call` | Agent → Web | `call_ended` | `{"outcome", "color", "headline", "durationSec", "debriefEligible", "waitFaces"}` | Paints `#0F2E26` / `#38280C` / `#3A1214` + `<= 40c` headline |
-| `call` | Agent → Web | `debrief_ready` / `debrief_failed` | `{"moments", "nextTimeTrick"}` / `{}` | Morphs `WAIT_REACT` → `DEBRIEF` (or `WAIT_FAILED`) |
+| `call` | Agent → Web | `call_ending` | `{"durationSec"}` | Sent the moment the call is over, whoever ended it. Shows `"Call ended · MM:SS"` while the AI reads the call |
+| `call` | Agent → Web | `call_ended` | `{"outcome", "color", "headline", "durationSec", "debriefEligible"}` | Sent as soon as the outcome and headline are written. Paints `#0F2E26` / `#38280C` / `#3A1214` + `<= 40c` headline |
+| `call` | Agent → Web | `debrief_ready` / `debrief_failed` | `{"moments", "nextTimeTrick"}` / `{}` | Morphs `WAIT_REACT` → `DEBRIEF` (or `WAIT_FAILED`). `debrief_failed` without a `call_ended` before it means there is no result either |
 
 ---
 
@@ -477,7 +463,7 @@ One LLM call (`gpt-6.3-astra`, running alongside `debrief.py` during the `#0A0A0
 1. **[agent/config.yaml](../agent/config.yaml):** The one file for everything a person says or thinks: the three `k3`, `k4`, `k5` character sheets with their `life_facts` and voices, the avatar voices, the fixed lines, every prompt, and the settings. A mistake in it stops the agent from starting, with a message that says what to fix. The answer formats the code reads back stay in code. Words printed on screens are in [web/copy.json](../web/copy.json) instead.
 2. **`agent/creator.py` *(New)*:** `CreatorVoiceAgent` (`2.0s` endpointing, `8s`/`28s` silence timers, `creator_prompt` RPC, easy question prompt with `NEVER ASK` rules & 6-question cap, interim STT capture on early `End`, `gpt-6.3-astra` single-call synthesizer, deterministic `pick_avatar_face()`, AES-256-GCM `sealedSheet` crypto, and `:8082/characters/resynthesize` handler).
 3. **[agent/config.py](../agent/config.py):** Reads and checks `config.yaml`. Unified `CharacterSheet` loader (built-in YAML or decrypted `sealedSheet`), 3-way Hindi gender grammar (`woman`, `man`, `none`), and the 10-slot per-avatar `voices:` config map (`creator`, `meera`, `papa`, `rajesh`, and `avatars.{woman_young..man_older}` initialized with working placeholder speaker IDs for manual YAML selection).
-4. **`agent/evaluation.py` *(New)*, [agent/thought.py](../agent/thought.py), [agent/debrief.py](../agent/debrief.py), [agent/main.py](../agent/main.py):** Mode router (`mode == "create"` vs `"call"`), call state (§4.1), `end_call` as the only tool, replies saved from `conversation_item_added`, live `face_updated` RPC, parallel Layer 2 + Layer 3 evaluation, retirement of `judge.py` / `rules.py`, and removal of the 10-min cut-off and of `min_debrief_seconds` / `minDebriefSec` everywhere (`config.py`, `config.yaml`, `store.py`, `useCallSession.ts`, `OutcomeFlow.tsx`, `scenarios.ts`). Keep the text helpers in `guard.py` (`clean_roman_text`, `fallback_romanize`, `has_devanagari`), which `thought.py` and `debrief.py` use; its offer rewriting goes. Update `trace.py`, `tools/inspector.py` and the v1 tests that import retired code.
+4. **[agent/debrief.py](../agent/debrief.py), [agent/transliterate.py](../agent/transliterate.py), [agent/main.py](../agent/main.py):** Mode router (`mode == "create"` vs `"call"`), `end_call` as the only tool, replies saved from `conversation_item_added`, and the one read of the transcript after the call (§4).
 
 ### 6.2 Next.js Frontend (`web/`)
 1. **[web/components/CharacterAvatar.tsx](../web/components/CharacterAvatar.tsx):** Extract all **54 drawn expression SVGs** (`Meera`, `Papa`, `Rajesh` + 6 created-character faces on `#35525A`) + `PlayerAvatar` (`Woman`, `Man`, `Initial`) + `SomeoneElseBadge` (two overlapping faces on `#5C5C57`).
@@ -486,7 +472,9 @@ One LLM call (`gpt-6.3-astra`, running alongside `debrief.py` during the `#0A0A0
 
 ### 6.3 Automated Tests & 3×3 Multi-Topic Acceptance Suite (`tests/` & `scripts/`)
 - **`tests/test_creator.py`:** Deterministic `pick_avatar_face()` matrix (`gender` × `age` × `used_face_ids` skip logic), `<= 32c` `home_line` check, early-End partial-utterance preservation, 0-word empty abort, `sealedSheet` AES-256-GCM roundtrip, and `CreateEdit`: name or avatar change makes no LLM call, a text change leaves unaffected fields identical, deleted text does not come back.
-- **`tests/test_stance_and_eval.py`:** no script or private note in the prompt, greeting never guesses the topic, split STT turns count as one, cold → repaired → cold again, "sorry" alone never counts as moved, color never changed after the call, interrupted reply saved as heard, `too_little` only without a clear yes or no, `no_ask` headline, 20% → 15% Green / main thing open Amber / 5% default Red, Meera authority wording, `FORBIDDEN_HANGUP_RE`, `6s` fallback, and `<= 40c` Roman headline check.
+- **`tests/test_conversation.py`:** no script or private note in the prompt, no assumed topic, greeting never guesses why they called, split STT turns count as one, an interrupted reply is saved as heard.
+- **`tests/test_debrief.py`:** the whole call goes in numbered, the result is out before the moments are written, one more try only before the headline, slow and broken answers, color only from the outcome, real quotes only, and the real OpenAI library against a fake local server.
+- **`scripts/check_debrief.py` (paid):** runs the real `debrief` prompt on saved calls, one request each. It shows the count and asks before it sends anything.
 - **`scripts/eval_v2_characters.py` (3×3 Multi-Topic Litmus Test):** Automated multi-turn simulations across 3 distinct topics per built-in character (*Meera: raise / promotion / leave*; *Papa: new job / new city / marriage*; *Rajesh: weekend calls / deadline / workload*) + created character (*Neha: credit-stealing teammate*).
 
 ---

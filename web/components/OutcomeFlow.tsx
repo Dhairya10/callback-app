@@ -9,7 +9,6 @@ import {
   type CallResultPayload,
   type DebriefMoment,
   type DebriefPayload,
-  type FaceExpression,
   type MomentMark,
   type OutcomeColor,
   type Person,
@@ -17,13 +16,13 @@ import {
 } from "@/lib/characters";
 import { copy, fill, withName } from "@/lib/copy";
 import type { DebriefStatus } from "@/hooks/useCallSession";
+import { useRandomFaces } from "@/hooks/useRandomFaces";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { trackEvent } from "@/lib/telemetry";
 import { RoundFace } from "./CharacterAvatar";
 import { RightChevronIcon, ThoughtArrowIcon } from "./Icons";
 
 const RING_LENGTH = 628.3;
-const FACE_MS = 900;
 const RING_CLOSE_MS = 400;
 const MORPH_MS = 900;
 /** The small face in the header of the thoughts: its center from the top left, and its size. */
@@ -82,7 +81,9 @@ export function ResultScreen({
       <p className="outcome-timer">{callEnded(result.durationSec)}</p>
       <div className="outcome-center">
         <RoundFace faceId={person.faceId} size={180} blink />
-        <h1 role="status">{result.headline}</h1>
+        <h1 role="status" className={result.headline.length > 40 ? "is-long" : undefined}>
+          {result.headline}
+        </h1>
       </div>
       <div className="outcome-actions">
         {result.debriefEligible ? (
@@ -103,8 +104,8 @@ export function ResultScreen({
 }
 
 /**
- * The ring fills to about 85% in 3 seconds, then keeps creeping. The face goes through the faces
- * from the call. Once the thoughts are ready, the ring closes and the face flies up into their header.
+ * The ring fills to about 85% in 3 seconds, then keeps creeping, while the face goes through random
+ * expressions. Once the thoughts are ready, the ring closes and the face flies up into their header.
  */
 export function WaitReactScreen({
   person,
@@ -122,23 +123,13 @@ export function WaitReactScreen({
   onFailed: () => void;
 }) {
   const reducedMotion = useReducedMotion();
-  const [face, setFace] = useState<FaceExpression>("listening");
   const [opening, setOpening] = useState(false);
+  const face = useRandomFaces(!opening);
   const [flight, setFlight] = useState<string | null>(null);
   const ringRef = useRef<SVGCircleElement | null>(null);
   const faceRef = useRef<HTMLDivElement | null>(null);
   const callbacksRef = useRef({ onReady, onFailed });
   callbacksRef.current = { onReady, onFailed };
-
-  useEffect(() => {
-    if (opening) return;
-    if (reducedMotion) {
-      setFace(result.waitFaces[result.waitFaces.length - 1]);
-      return;
-    }
-    const timers = result.waitFaces.map((f, i) => setTimeout(() => setFace(f), 400 + i * FACE_MS));
-    return () => timers.forEach(clearTimeout);
-  }, [opening, reducedMotion, result.waitFaces]);
 
   useEffect(() => {
     const ring = ringRef.current;
@@ -174,7 +165,6 @@ export function WaitReactScreen({
       if (!box || !screen) return;
       const dx = screen.left + HEADER_FACE.x - (box.left + box.width / 2);
       const dy = screen.top + HEADER_FACE.y - (box.top + box.height / 2);
-      setFace("listening");
       setFlight(`translate(${dx}px, ${dy}px) scale(${HEADER_FACE.scale})`);
     }, RING_CLOSE_MS);
     const done = setTimeout(() => callbacksRef.current.onReady(), RING_CLOSE_MS + MORPH_MS);
@@ -230,20 +220,23 @@ export function WaitReactScreen({
   );
 }
 
+/** On the color of the result, or on black if there isn't one. */
 export function WaitFailedScreen({
   person,
-  result,
+  color,
+  durationSec,
   onCallAgain,
   onGoHome,
 }: {
   person: Person;
-  result: CallResultPayload;
+  color: OutcomeColor | null;
+  durationSec: number;
   onCallAgain: () => void;
   onGoHome: () => void;
 }) {
   return (
-    <main className="screen outcome" style={{ backgroundColor: outcomeBackground(result.color) }}>
-      <p className="outcome-timer">{callEnded(result.durationSec)}</p>
+    <main className="screen outcome" style={{ backgroundColor: color ? outcomeBackground(color) : undefined }}>
+      <p className="outcome-timer">{callEnded(durationSec)}</p>
       <div className="outcome-center">
         <RoundFace faceId={person.faceId} face="unmoved" size={180} blink />
         <p className="wait-text" role="status">
@@ -251,7 +244,7 @@ export function WaitFailedScreen({
         </p>
       </div>
       <div className="outcome-actions">
-        <AgainOrHome color={result.color} onCallAgain={onCallAgain} onGoHome={onGoHome} />
+        <AgainOrHome color={color ?? "amber"} onCallAgain={onCallAgain} onGoHome={onGoHome} />
       </div>
     </main>
   );

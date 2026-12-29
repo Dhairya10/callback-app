@@ -1342,6 +1342,12 @@ textarea:focus-visible {
   text-wrap: balance;
 }
 
+/* The AI aims for 40 characters. A longer headline still has to fit a small phone. */
+.outcome-center h1.is-long {
+  font-size: 34px;
+  line-height: 1.12;
+}
+
 .outcome-actions {
   padding: 0 20px 24px;
   flex: none;

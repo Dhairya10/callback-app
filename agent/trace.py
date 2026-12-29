@@ -14,7 +14,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from .config import Settings
-from .session import CallSession, CallState, TurnRecord
+from .session import CallSession
 
 logger = logging.getLogger("callback.trace")
 
@@ -88,8 +88,6 @@ class DevTracer:
             "stt": f"{settings.stt.model} ({settings.stt.mode}, VAD {settings.silence.vad_min_silence_ms}ms)",
             "tts": f"{settings.voices.model} ({speaker})",
             "character": f"{settings.character.model} ({settings.character.effort})",
-            "thought": f"{settings.thought.model} ({settings.thought.effort})",
-            "outcome": f"{settings.outcome.model} ({settings.outcome.effort})",
             "debrief": f"{settings.debrief.model} ({settings.debrief.effort})",
         }
         self._emit(
@@ -101,7 +99,6 @@ class DevTracer:
                 "player_gender": session.player.gender,
                 "connect_wait_ms": connect_wait_ms,
                 "models": models,
-                "initial_state": session.state.to_dict(),
             },
         )
         self._print(
@@ -191,26 +188,6 @@ class DevTracer:
             f"user_end→speak=[bold {e2e_color}]{turn_e2e_ms}ms[/bold {e2e_color}]"
         )
 
-    def thought(self, turn: TurnRecord, state: CallState) -> None:
-        if not self.enabled:
-            return
-        ev = turn.eval
-        self._emit(
-            "thought",
-            {
-                "latency_ms": turn.thought_ms,
-                "status": turn.eval_status,
-                "eval": ev.to_dict() if ev else None,
-                "held_silence": turn.held_silence,
-                "user_roman": turn.user_roman,
-                "npc_roman": turn.npc_roman,
-                "state_after": state.to_dict(),
-            },
-            turn_index=turn.turn_index,
-        )
-        chain = f"{ev.heard} → {ev.means} → {ev.decided}  ({ev.mood}, {ev.impact})" if ev else "(none)"
-        self._print(f"  [dim][BG T{turn.turn_index}][/dim]  thought({turn.thought_ms}ms): [italic]{escape(chain)}[/italic]")
-
     def timer_event(self, name: str, detail: str = "") -> None:
         if not self.enabled:
             return
@@ -225,29 +202,24 @@ class DevTracer:
         self._emit("mic", {"name": name, "detail": detail})
         self._print(f"  [dim][MIC]    {name}{' · ' + escape(detail) if detail else ''}[/dim]")
 
-    def call_end(self, session: CallSession, reason: str, outcome_ms: int) -> None:
+    def call_end(self, session: CallSession, reason: str, result_ms: int) -> None:
         if not self.enabled:
             return
         result = session.result_payload or {}
-        state = session.state
         self._emit(
             "call_end",
             {
                 "reason": reason,
                 "result": result,
-                "outcome_ms": outcome_ms,
-                "outcome_fallback_used": session.outcome_fallback_used,
+                "result_ms": result_ms,
                 "duration_seconds": session.duration_seconds,
-                "final_state": state.to_dict(),
             },
         )
         style = {"green": "green", "amber": "yellow"}.get(str(result.get("color")), "red")
         self._print(
             Panel(
                 f"[bold {style}]{escape(str(result.get('headline')))}[/bold {style}]  "
-                f"({result.get('outcome')}, {session.duration_seconds}s, {reason}, {outcome_ms}ms)\n"
-                f"agreed={escape(str(state.agreed))} refused={escape(str(state.refused))} "
-                f"wait_faces={result.get('wait_faces')}",
+                f"({result.get('outcome')}, {session.duration_seconds}s, {reason}, {result_ms}ms)",
                 title="CALL ENDED",
                 border_style=style,
                 expand=False,
@@ -258,9 +230,9 @@ class DevTracer:
         self,
         latency_ms: int,
         status: str,
-        fallback_used: bool,
+        tries: int,
         prompt_input: str,
-        raw_output: Dict[str, Any],
+        raw_output: str,
         validated_output: Optional[Dict[str, Any]],
     ) -> None:
         if not self.enabled:
@@ -270,7 +242,7 @@ class DevTracer:
             {
                 "latency_ms": latency_ms,
                 "status": status,
-                "fallback_used": fallback_used,
+                "tries": tries,
                 "prompt_input": prompt_input,
                 "raw_output": raw_output,
                 "validated_output": validated_output,
@@ -279,7 +251,7 @@ class DevTracer:
         moments = (validated_output or {}).get("moments") or []
         trick = (validated_output or {}).get("next_time_trick")
         lines = [
-            f"[bold magenta]DEBRIEF[/bold magenta] ({status}, {latency_ms}ms, fallback={fallback_used}, trick={trick})"
+            f"[bold magenta]DEBRIEF[/bold magenta] ({status}, {latency_ms}ms, tries={tries}, trick={trick})"
         ]
         for m in moments:
             lines.append(

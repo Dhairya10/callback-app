@@ -1,16 +1,18 @@
-"""One small helper for every background LLM call that returns JSON."""
+"""Small helpers for the LLM calls that return JSON."""
 from __future__ import annotations
 
 import asyncio
 import json
 import os
 import re
-from typing import Any, Awaitable, Callable, Dict, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Optional
 
 from .config import ModelSettings
 
 # (instructions, input) -> parsed JSON. Tests pass their own.
 JsonCaller = Callable[[str, str], Awaitable[Dict[str, Any]]]
+# (model, instructions, input) -> the answer, piece by piece. Tests pass their own.
+TextStreamer = Callable[[ModelSettings, str, str], AsyncIterator[str]]
 
 
 def safe_parse_json(text: str) -> Dict[str, Any]:
@@ -62,3 +64,26 @@ async def ask_json(
     finally:
         if own_client:
             await client.close()
+
+
+async def stream_text(
+    model: ModelSettings, instructions: str, user_input: str, *, client: Optional[Any] = None
+) -> AsyncIterator[str]:
+    """The answer as it is being written. The caller sets the time limit and decides about trying again."""
+    from openai import AsyncOpenAI
+
+    async with client or AsyncOpenAI(api_key=os.environ.get("OPENAI_API_KEY"), max_retries=0) as api:
+        events = await api.responses.create(
+            model=model.model,
+            instructions=instructions,
+            input=user_input,
+            reasoning={"effort": model.effort},
+            max_output_tokens=6000,
+            store=False,
+            stream=True,
+        )
+        async for event in events:
+            if event.type == "response.output_text.delta":
+                yield event.delta
+            elif event.type in ("response.failed", "response.incomplete", "error"):
+                raise RuntimeError(f"the answer stopped early ({event.type})")

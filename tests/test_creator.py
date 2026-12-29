@@ -155,7 +155,7 @@ def make_agent(settings, tmp_path):
         session_id=SID,
         used_face_ids=[],
         voice=None,
-        text_svc=None,
+        letters=None,
         store=SessionStore(tmp_path),
         tracer=DevTracer(SID, tmp_path, enabled=False),
     )

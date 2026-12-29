@@ -54,7 +54,6 @@ class TelemetryClient:
         )
 
     def capture_turn_logged(self, session: CallSession, turn: TurnRecord) -> None:
-        ev = turn.eval
         self._capture(
             session.distinct_id or session.session_id,
             "call_turn_logged",
@@ -62,17 +61,12 @@ class TelemetryClient:
                 "call_session_id": session.session_id,
                 "character_id": _character_label(session),
                 "turn_index": turn.turn_index,
-                "mood": ev.mood if ev else None,
-                "impact": ev.impact if ev else None,
-                "held_silence": turn.held_silence,
                 "first_sentence_ms": turn.first_sentence_ms,
                 "turn_e2e_ms": turn.turn_e2e_ms,
-                "thought_ms": turn.thought_ms,
             },
         )
 
     def capture_call_completed(self, session: CallSession) -> None:
-        st = session.state
         self._capture(
             session.distinct_id or session.session_id,
             "call_completed",
@@ -83,13 +77,9 @@ class TelemetryClient:
                 "duration_sec": session.duration_seconds,
                 "turns": len(session.turns),
                 "end_reason": session.end_reason,
-                "pushed_back": st.pushed_back,
-                "brush_off_tried": st.brush_off_tried,
-                "moved": bool(st.moved_by),
-                "hurt_count": st.hurt_count,
                 "debrief_trick": (session.debrief or {}).get("next_time_trick"),
-                "outcome_fallback_used": session.outcome_fallback_used,
-                "debrief_fallback_used": session.debrief_fallback_used,
+                "status": session.status,
+                "debrief_tries": session.debrief_tries,
             },
         )
 

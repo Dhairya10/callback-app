@@ -43,7 +43,7 @@ from .rtc_utils import (
 from .sealing import open_sheet, seal_sheet
 from .session import utc_now_iso
 from .store import SessionStore
-from .thought import ThoughtAndTranslitService
+from .transliterate import Transliterator
 from .trace import DevTracer
 
 logger = logging.getLogger("callback.creator")
@@ -360,7 +360,7 @@ class CreatorVoiceAgent(Agent):
         session_id: str,
         used_face_ids: List[str],
         voice: Voice,
-        text_svc: ThoughtAndTranslitService,
+        letters: Transliterator,
         store: SessionStore,
         tracer: DevTracer,
     ) -> None:
@@ -370,7 +370,7 @@ class CreatorVoiceAgent(Agent):
         self.session_id = session_id
         self.used_face_ids = used_face_ids
         self.voice = voice
-        self.text_svc = text_svc
+        self.letters = letters
         self.store = store
         self.tracer = tracer
 
@@ -401,7 +401,7 @@ class CreatorVoiceAgent(Agent):
         line = " ".join("".join([chunk async for chunk in text if chunk]).split())
         if not line:
             return
-        roman = await self.text_svc.transliterate_to_roman(line)
+        roman = await self.letters.to_roman(line)
         self.questions_asked += roman.count("?") > 0
         self.asked_anything_else |= bool(ANYTHING_ELSE_RE.search(roman))
         self.intake.append({"who": "app", "text": roman})
@@ -542,14 +542,14 @@ class CreatorVoiceAgent(Agent):
 
     async def _write(self, intake: List[Dict[str, str]]) -> Dict[str, Any]:
         for item in intake:
-            item["text"] = await self.text_svc.transliterate_to_roman(item["text"])
+            item["text"] = await self.letters.to_roman(item["text"])
         return await create_and_save(
             self.store,
             self.settings,
             self.session_id,
             intake,
             self.used_face_ids,
-            transliterate_fn=self.text_svc.transliterate_to_roman,
+            transliterate_fn=self.letters.to_roman,
         )
 
     async def finish(self, reason: str, writing: Optional[asyncio.Task[Any]] = None) -> None:
@@ -589,7 +589,7 @@ async def run_creator_call(ctx: JobContext, settings: Settings, meta: Dict[str, 
         session_id=meta["session_id"],
         used_face_ids=used,
         voice=voice,
-        text_svc=ThoughtAndTranslitService(settings),
+        letters=Transliterator(),
         store=store,
         tracer=tracer,
     )

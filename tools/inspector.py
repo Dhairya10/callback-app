@@ -273,7 +273,7 @@ INSPECTOR_HTML = r"""<!doctype html>
     <div id="content" class="content">
       <div class="empty">
         Run <code>uv run --project agent python -m agent.main dev</code> with <code>DEV_TRACE=1</code> and start a call at <code>http://localhost:3000</code>.<br /><br />
-        Everything the player says, what was heard, the thoughts, the result and the debrief will show up live here.
+        Everything the player says, what was heard, the result and the debrief will show up live here.
       </div>
     </div>
   </main>
@@ -379,10 +379,10 @@ function buildSynthesizedEventsFromSaved(saved) {
     out.push({ type: "creator_done", data: { status: pub.status, character: pub.character || {} } });
   }
   if (pub.result) {
-    out.push({ type: "call_end", data: { reason: internal.end_reason, result: pub.result, duration_seconds: pub.duration_seconds, final_state: internal.final_state || {} } });
+    out.push({ type: "call_end", data: { reason: internal.end_reason, result: pub.result, duration_seconds: pub.duration_seconds } });
   }
   if (pub.debrief) {
-    out.push({ type: "debrief", data: { latency_ms: 0, status: pub.status, fallback_used: internal.debrief_fallback_used, prompt_input: "", raw_output: {}, validated_output: pub.debrief } });
+    out.push({ type: "debrief", data: { latency_ms: 0, status: pub.status, tries: internal.debrief_tries, prompt_input: "", raw_output: "", validated_output: pub.debrief } });
   }
   return out;
 }
@@ -394,16 +394,13 @@ function render() {
   const timers = [];
   const creatorLines = [];
   let creatorDone = null;
-  let state = {};
 
   for (const ev of events) {
     const d = ev.data || {};
     if (ev.type === "call_start") {
       callStart = d;
-      if (d.initial_state) state = { ...state, ...d.initial_state };
     } else if (ev.type === "call_end") {
       callEnd = d;
-      if (d.final_state) state = { ...state, ...d.final_state };
     } else if (ev.type === "debrief") {
       debriefEv = d;
     } else if (ev.type === "creator_line") {
@@ -420,33 +417,26 @@ function render() {
       }
       const bucket = turns.get(ev.turn_index);
       bucket[ev.type] = d;
-      if (ev.type === "state" && d.state) state = { ...state, ...d.state };
-      if (ev.type === "thought" && d.state_after) state = { ...state, ...d.state_after };
     }
   }
 
   const turnArr = Array.from(turns.values()).sort((a,b) => a.turn_index - b.turn_index);
-  const medThought = median(turnArr.map(t => t.thought?.latency_ms));
   const medFirst = median(turnArr.map(t => t.llm_reply?.first_sentence_ms));
   const medE2e = median(turnArr.map(t => t.tts_speak?.turn_e2e_ms));
 
   const kv = (k, v, color) => `<div class="kv-box"><div class="kv-k">${k}</div><div class="kv-v"${color ? ` style="color:${color}"` : ""}>${esc(v)}</div></div>`;
-  const yesNo = v => v ? "yes" : "no";
+  const seconds = ms => ms ? (ms / 1000).toFixed(1) + "s" : "-";
 
   document.getElementById("topbar").innerHTML = `
     <div class="meters">
       ${kv("On the call", creatorLines.length ? "New character" : `${callStart?.npc_name || "-"} · ${callStart?.player || "-"}`)}
       ${creatorLines.length ? "" : [
-        kv("Pushed back", yesNo(state.pushed_back)),
-        kv("Brush-off tried", yesNo(state.brush_off_tried)),
-        kv("Moved by", (state.moved_by || []).join(" / ") || "nothing yet"),
-        kv("Mood", `${state.temperature || "warm"}, hurt ${state.hurt_count || 0}x`, state.temperature === "cold" ? "var(--red)" : ""),
-        kv("Ask", state.main_ask || "-"),
-        kv("Agreed / refused", state.agreed || state.refused || "-"),
+        kv("Result", callEnd?.result?.headline || (debriefEv?.status === "debrief_failed" ? "Couldn't read this call" : "-")),
+        kv("Result after", seconds(callEnd?.result_ms ?? callEnd?.outcome_ms)),
+        kv("Debrief after", seconds(debriefEv?.latency_ms)),
       ].join("")}
     </div>
     <div class="lat-chips">
-      <span class="lat-chip">Thought p50: <b>${medThought != null ? medThought + "ms" : "—"}</b></span>
       <span class="lat-chip">1st Sent p50: <b>${medFirst != null ? medFirst + "ms" : "—"}</b></span>
       <span class="lat-chip">E2E p50: <b style="color:${medE2e!=null && medE2e<=2000 ? 'var(--green)' : 'var(--amber)'}">${medE2e != null ? medE2e + "ms" : "—"}</b></span>
     </div>
@@ -477,7 +467,7 @@ function render() {
   for (const t of turnArr) {
     const l = t.llm_reply;
     const tts = t.tts_speak;
-    const th = t.thought;
+    const th = t.thought;  // only calls from before v5 have one
 
     blocks.push(`<section class="turn-card">
       <div class="turn-head">
@@ -538,7 +528,7 @@ function render() {
       <div class="stage-row">
         <span class="pill ${res.color === 'green' ? 'pill-green' : res.color === 'amber' ? 'pill-amber' : 'pill-red'}">CALL ENDED · ${esc(res.outcome)}</span>
         <b>${esc(res.headline)}</b>
-        <span style="color:var(--muted)">${callEnd.duration_seconds}s · reason=${esc(callEnd.reason)} · wait_faces=${esc(JSON.stringify(res.wait_faces || []))}</span>
+        <span style="color:var(--muted)">${callEnd.duration_seconds}s · reason=${esc(callEnd.reason)}</span>
       </div>
     </section>`);
   }
@@ -549,7 +539,7 @@ function render() {
     blocks.push(`<section class="debrief-card">
       <div class="stage-row">
         <span class="pill pill-purple">DEBRIEF · ${esc(debriefEv.status)}</span>
-        <span>latency: <b>${debriefEv.latency_ms}ms</b> · fallback: <b>${String(debriefEv.fallback_used)}</b> · next_time_trick: <code>${esc(val.next_time_trick)}</code></span>
+        <span>latency: <b>${debriefEv.latency_ms}ms</b> · tries: <b>${debriefEv.tries ?? 1}</b> · next_time_trick: <code>${esc(val.next_time_trick)}</code></span>
       </div>
       ${moments.map(m => `<div class="moment-item ${esc(m.mark)}">
         <div><b>T${m.turn_index} [${esc(m.mark).toUpperCase()}]</b> “${esc(m.player_quote)}”</div>
@@ -557,7 +547,7 @@ function render() {
       </div>`).join("") || '<div style="color:var(--muted)">No qualifying moments.</div>'}
       <details><summary>Inspect Debrief LLM Prompt &amp; Raw vs Validated JSON</summary>
         ${debriefEv.prompt_input ? `<pre class="io">PROMPT INPUT:\n${esc(debriefEv.prompt_input)}</pre>` : ""}
-        <pre class="io">RAW MODEL OUTPUT:\n${esc(JSON.stringify(debriefEv.raw_output || {}, null, 2))}\n\nVALIDATED OUTPUT:\n${esc(JSON.stringify(val, null, 2))}</pre>
+        <pre class="io">RAW MODEL OUTPUT:\n${esc(typeof debriefEv.raw_output === "string" ? debriefEv.raw_output : JSON.stringify(debriefEv.raw_output || {}, null, 2))}\n\nVALIDATED OUTPUT:\n${esc(JSON.stringify(val, null, 2))}</pre>
       </details>
     </section>`);
   }
